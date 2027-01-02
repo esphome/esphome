@@ -88,7 +88,7 @@ PairingAccept make_pairing_accept(const Label &label, const PairingRequest &requ
 
 optional<Membership> read_pairing_accept(const Label &label, const PairingRequest &request,
                                          std::span<const uint8_t> accept) {
-  if (accept.size() != std::tuple_size_v<PairingAccept> || accept[0] != PAIRING_ACCEPT || accept[1] != VIA_LABEL_KEY)
+  if (accept.size() != std::tuple_size_v<PairingAccept>)
     return {};
   Key one_time_key;
   memcpy(&one_time_key[0], request.key_part.data(), 8);

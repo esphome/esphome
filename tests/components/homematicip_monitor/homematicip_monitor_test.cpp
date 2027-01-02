@@ -4,6 +4,7 @@
 #include <array>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "esphome/components/homematicip_monitor/homematicip_monitor.h"
@@ -83,6 +84,14 @@ class MonitorTest : public ::testing::Test {
   static Frame plain_to_(uint32_t destination, const Bytes &payload) {
     return Frame::plain(ACCESS_POINT, destination, Content::CONTENT_NETWORK_MANAGEMENT, payload);
   }
+  static Bytes scrambled_(Bytes frame) {
+    const uint8_t second = frame[1];
+    frame[0] ^= 0x76;
+    for (size_t i = 1; i < frame.size() - 1; i++)
+      frame[i] ^= static_cast<uint8_t>(frame[i - 1] + 0xDC);
+    frame.back() ^= second;
+    return frame;
+  }
   /// What the controller replies to this request
   static Bytes accept_(const Frame &request) {
     const std::array<uint8_t, 12> random{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12};
@@ -126,14 +135,38 @@ TEST_F(MonitorTest, IgnoresWhatIsNotAMessageOfTheDevice) {
   other_key[0]++;
   EXPECT_THAT(this->log_of_frame_(to_device_(COMMAND, 5000, DEVICE + 1)), IsEmpty());
   EXPECT_THAT(this->log_of_frame_(from_device_(STATUS, 1001, other_key)), IsEmpty());
-  // Could be a key
-  EXPECT_THAT(this->log_of_frame_(Frame::encrypted(ACCESS_POINT, DEVICE, Content::CONTENT_NETWORK_MANAGEMENT, COMMAND,
-                                                   4999, NETWORK_KEY)),
-              IsEmpty());
+  EXPECT_THAT(
+      this->log_of_frame_(Frame::encrypted(ACCESS_POINT, DEVICE, Content::CONTENT_COUNTER, COMMAND, 4998, NETWORK_KEY)),
+      IsEmpty());
+  EXPECT_THAT(this->log_of_frame_(Frame::encrypted(DEVICE, ACCESS_POINT, Content::CONTENT_NETWORK_MANAGEMENT,
+                                                   Bytes{0x30}, 999, NETWORK_KEY)),
+              IsEmpty());  // Confirms that it is paired
   EXPECT_THAT(this->log_of_frame_(Frame::acknowledgement(from_device_(STATUS))), IsEmpty());
   EXPECT_THAT(this->log_of_frame_(to_device_({0x23, 1, 2, 3}, 5001)), IsEmpty());  // The time
   EXPECT_THAT(this->log_of_frame_(to_device_({0xBF, 1, 2, 3}, 5002)), IsEmpty());  // Part of an update
   EXPECT_THAT(this->log_of_([this] { this->link_.hear(Bytes{1, 2, 3}); }), IsEmpty());
+}
+
+// Otherwise, this looks as if nothing was received
+TEST_F(MonitorTest, TellsOfWhatItCannotShow) {
+  this->pair_();
+  const std::string log = this->log_of_frame_(Frame::encrypted(
+      ACCESS_POINT, DEVICE, Content::CONTENT_NETWORK_MANAGEMENT, Bytes{0x40, 0xAB, 0xCD}, 4999, NETWORK_KEY));
+  EXPECT_THAT(log, HasSubstr("Device is to get something of content type 1, which starts with 40"));
+  EXPECT_THAT(log, Not(HasSubstr("abcd")));  // Could be a key
+
+  // In parts, cyclic, with a longer integrity code, or over a router
+  for (const auto &[first, second] :
+       std::vector<std::pair<uint8_t, uint8_t>>{{0x50, 0}, {0x90, 0}, {0x20, 0}, {0x10, 8}}) {
+    SCOPED_TRACE(::testing::Message() << int{first} << " " << int{second});
+    const auto log_of = [&](uint8_t source, uint8_t destination) {
+      const Bytes frame{first, second, 0x8E, 0x12, 0x34, source, 0x12, 0x34, destination, 1, 2, 3, 4, 5};
+      return this->log_of_([&] { this->link_.hear(scrambled_(frame)); });
+    };
+    EXPECT_THAT(log_of(0x57, 0x56), HasSubstr("Device sent something in a format that is not supported"));
+    EXPECT_THAT(log_of(0x56, 0x57), HasSubstr("Device is to get something in a format that is not supported"));
+    EXPECT_THAT(log_of(0x56, 0x58), IsEmpty());
+  }
 }
 
 struct Configuration {
@@ -157,7 +190,8 @@ INSTANTIATE_TEST_SUITE_P(Messages, MonitorConfigurationTest,
                                            Configuration{{0x01, 9, 1, 10, 2, 0xAA, 0xBB, 0xCC, 1, 0xDD, 0xEE, 0xF1, 2},
                                                          "0109010axxxxxxxxxxxxxxxxxx"},
                                            Configuration{{0x81, 9, 1, 14, 0x12, 0x34, 0x56}, "8109010exxxxxx"},
-                                           Configuration{{0xC1, 9, 1, 6}, "c1090106"}));
+                                           Configuration{{0xC1, 9, 1, 6}, "c1090106"},
+                                           Configuration{{0xC1, 9, 1, 4, 1, 2}, "c10901040102"}));
 
 TEST_F(MonitorTest, ShowsNothingBeforeTheStart) {
   EXPECT_THAT(this->log_of_frame_(request_()), IsEmpty());
@@ -262,6 +296,7 @@ TEST_F(MonitorTest, StopsAfterADay) {
 
 TEST_F(MonitorTest, AnotherStartForgetsTheDevice) {
   this->pair_();
+  this->link_.hear(request_(2));
   this->link_.hear(request_());
   this->monitor_.start(QR_CODE);
   EXPECT_THAT(this->log_of_frame_(from_device_(STATUS)), IsEmpty());

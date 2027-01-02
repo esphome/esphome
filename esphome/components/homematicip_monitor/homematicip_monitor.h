@@ -9,6 +9,7 @@
 #include "esphome/components/homematicip/pairing.h"
 #include "esphome/components/packet_interface/packet_interface.h"
 #include "esphome/core/component.h"
+#include "esphome/core/log.h"
 
 namespace esphome::homematicip_monitor {
 
@@ -26,7 +27,7 @@ class HomematicIPMonitor final : public Component {
   void receive_(std::span<const uint8_t> packet);
   void receive_pairing_(const homematicip::Frame &frame);
   void expect_reply_();
-  void receive_message_(std::span<const uint8_t> message, bool is_from_device);
+  void receive_message_(std::span<const uint8_t> message, const LogString *verb);
 
   // The keys stay in RAM and never get into the log
   homematicip::Label label_{};

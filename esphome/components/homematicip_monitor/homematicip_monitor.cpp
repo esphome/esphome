@@ -54,6 +54,9 @@ void HomematicIPMonitor::start(const std::string &code) {
       TAG,
       "Now pair the device with its controller. If nothing follows, reset the device first, and check the code and "
       "the radio settings");
+#ifdef ESPHOME_LOG_HAS_VERBOSE
+  ESP_LOGW(TAG, "Do not publish a verbose log, as it contains the serial number of the device");
+#endif
 }
 
 void HomematicIPMonitor::forget_() {
@@ -69,25 +72,37 @@ void HomematicIPMonitor::forget_() {
 
 void HomematicIPMonitor::receive_(std::span<const uint8_t> packet) {
   Frame frame;
-  if (!this->is_started_ || !frame.decode(packet) || frame.is_acknowledgement())
+  const bool is_known_format = frame.decode(packet);
+  if (!this->is_started_ || frame.is_acknowledgement())
     return;
-  if (!frame.is_encrypted()) {
+  if (is_known_format && !frame.is_encrypted()) {
     this->receive_pairing_(frame);
     return;
   }
   // Nothing is decrypted for other devices, so a hub on the same radio answers its own ones as fast as without this
   const uint32_t address = this->membership_.address;
   const bool is_from_device = frame.source() == address;
-  if (address == 0 || (!is_from_device && frame.destination() != address) ||
-      !frame.decrypt(this->membership_.network_key) ||
-      frame.content() != Content::CONTENT_APPLICATION)  // Others can contain keys and serial numbers
+  if (address == 0 || (!is_from_device && frame.destination() != address))
     return;
+  const LogString *verb = is_from_device ? LOG_STR("sent") : LOG_STR("is to get");
+  if (!is_known_format) {
+    ESP_LOGI(TAG, "Device %s something in a format that is not supported", LOG_STR_ARG(verb));
+    return;
+  }
   // Without an acknowledgement, the same frame is sent again
-  if (std::exchange(this->last_counters_[is_from_device], frame.counter()) != frame.counter())
-    this->receive_message_(frame.payload(), is_from_device);
+  if (!frame.decrypt(this->membership_.network_key) ||
+      std::exchange(this->last_counters_[is_from_device], frame.counter()) == frame.counter())
+    return;
+  if (frame.content() == Content::CONTENT_APPLICATION) {
+    this->receive_message_(frame.payload(), verb);
+  } else if (frame.content() != Content::CONTENT_COUNTER && !homematicip::confirms_pairing(frame)) {
+    // The rest could be a key or a serial number
+    ESP_LOGI(TAG, "Device %s something of content type %u, which starts with %02x", LOG_STR_ARG(verb),
+             static_cast<uint8_t>(frame.content()), frame.payload()[0]);
+  }
 }
 
-void HomematicIPMonitor::receive_message_(std::span<const uint8_t> message, bool is_from_device) {
+void HomematicIPMonitor::receive_message_(std::span<const uint8_t> message, const LogString *verb) {
   const uint8_t type = message[0] & TYPE_MASK;
   if (type == TYPE_TIME || type == TYPE_UPDATE)  // Neither helps, and an update is thousands of messages
     return;
@@ -102,7 +117,7 @@ void HomematicIPMonitor::receive_message_(std::span<const uint8_t> message, bool
       std::fill_n(&hex[2 * LINK_OFFSET], 2 * LINK_SIZE, 'x');
     }
   }
-  ESP_LOGI(TAG, "Device %s %s", is_from_device ? LOG_STR_LITERAL("sent") : LOG_STR_LITERAL("is to get"), hex);
+  ESP_LOGI(TAG, "Device %s %s", LOG_STR_ARG(verb), hex);
 }
 
 void HomematicIPMonitor::expect_reply_() {

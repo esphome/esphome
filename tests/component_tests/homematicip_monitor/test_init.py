@@ -24,16 +24,14 @@ SHARED_FILES = {"frame.cpp", "frame.h", "pairing.cpp", "pairing.h"}
 def generate(
     generate_main: Callable[[str | Path], str], tmp_path: Path
 ) -> Callable[..., str]:
-    """Generates the code for the build test configuration of these components."""
+    """Generates the code for the build test configuration of this component."""
 
-    def generator(*components: str) -> str:
+    def generator(component: str, more: str = "") -> str:
         config = tmp_path / "test.yaml"
         config.write_text(
             "esphome:\n  name: test\nesp8266:\n  board: d1_mini\npackages:\n"
-            + "".join(
-                f"  {name}: !include {COMPONENTS.as_posix()}/{name}/test.esp8266-ard.yaml\n"
-                for name in components
-            )
+            f"  test: !include {COMPONENTS.as_posix()}/{component}/test.esp8266-ard.yaml\n"
+            + more
         )
         return generate_main(config)
 
@@ -55,6 +53,16 @@ def test_needs_no_hub(generate: Callable[..., str]) -> None:
 def test_a_hub_keeps_all_its_files(generate: Callable[..., str]) -> None:
     main_cpp = generate("homematicip")
     assert "homematicip::HomematicIP" in main_cpp
+    assert _homematicip_files() == SHARED_FILES | HUB_FILES
+
+
+def test_a_hub_and_the_monitor_can_share_a_radio(generate: Callable[..., str]) -> None:
+    main_cpp = generate(
+        "homematicip",
+        more="homematicip_monitor:\n  packet_interface: homematicip_link\n",
+    )
+    assert "homematicip::HomematicIP" in main_cpp
+    assert "HomematicIPMonitor(homematicip_link)" in main_cpp
     assert _homematicip_files() == SHARED_FILES | HUB_FILES
 
 
