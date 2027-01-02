@@ -459,6 +459,8 @@ def test_a_command_from_the_log_is_accepted(message: str) -> None:
 @pytest.mark.parametrize(
     "message",
     [
+        # Without quotes
+        8609020100,
         "",
         "8609",
         "86090201c",
@@ -470,7 +472,7 @@ def test_a_command_from_the_log_is_accepted(message: str) -> None:
         "a10903",
     ],
 )
-def test_another_message_is_refused(message: str) -> None:
+def test_another_message_is_refused(message: str | int) -> None:
     schema = ACTION_REGISTRY[homematicip.SEND_MESSAGE_ACTION].schema
     with pytest.raises(cv.Invalid, match="Not a command"):
         schema({"id": "custom", "message": message})

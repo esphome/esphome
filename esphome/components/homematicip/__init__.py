@@ -277,10 +277,10 @@ def _validate_code(value: object) -> str:
 
 
 def _validate_command(value: object) -> str:
-    value = cv.string_strict(value)
-    if not _COMMAND_PATTERN.fullmatch(value):
+    # YAML reads digits without quotes as a number
+    if not isinstance(value, str) or not _COMMAND_PATTERN.fullmatch(value):
         raise cv.Invalid(
-            "Not a command as the log shows it, which starts with '86' or '06' and has 3 to 9 bytes, such as '86090201c8'"
+            'Not a command as the log shows it, in quotes, such as "86090201c8". It starts with 86 and has 6 to 18 characters without spaces'
         )
     return value
 

@@ -157,6 +157,19 @@ TEST_F(CustomDeviceTest, SendsACommandAsTheLogShowsIt) {
   EXPECT_EQ(this->switch_.last_command, (Bytes{2, 4, 0, 0, 0, 0, 0xC8}));
 }
 
+TEST_F(CustomDeviceTest, SaysThatACommandWasReplaced) {
+  this->pair_(this->switch_);
+  const int commands = this->switch_.commands;
+  const std::string log = this->log_of_([this] {
+    this->device_->send_message("860902040000000000");
+    this->device_->send_message("86090204c8");
+    this->run_(3000);
+  });
+  EXPECT_THAT(log, HasSubstr("This command replaces the last one"));
+  EXPECT_EQ(this->switch_.commands, commands + 1);
+  EXPECT_TRUE(this->switch_.relay);
+}
+
 TEST_F(CustomDeviceTest, SendsNothingElse) {
   this->pair_(this->switch_);
   const int commands = this->switch_.commands;

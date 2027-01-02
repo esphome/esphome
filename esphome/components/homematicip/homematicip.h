@@ -170,7 +170,8 @@ class Device final {
   }
 #ifdef USE_HOMEMATICIP_CUSTOM
   /// Sends a command that the log showed, such as 86090201c8, with a new number in place of the 09. Others are refused,
-  /// so that nobody changes the memory of a device by mistake.
+  /// so that nobody changes the memory of a device by mistake. If the answer is lost, it is sent again and can have its
+  /// effect twice.
   void send_message(const std::string &message);
 #endif
 #ifdef USE_HOMEMATICIP_LEVELS
