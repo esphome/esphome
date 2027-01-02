@@ -9,24 +9,43 @@ namespace esphome::kamstrup_kmp {
 ESPHOME_LOG_TAG(TAG, "kamstrup_kmp");
 
 // KMP units indexed by unit code; the empty first entry doubles as the fallback for unknown codes
-PROGMEM_STRING_TABLE(KmpUnits, "", "Wh", "kWh", "MWh", "GWh", "J", "kJ", "MJ", "GJ", "Cal", "kCal", "Mcal", "Gcal",
+PROGMEM_STRING_TABLE(KmpUnits, "", "Wh", "kWh", "MWh", "GWh", "J", "kJ", "MJ", "GJ", "cal", "kcal", "Mcal", "Gcal",
                      "varh", "kvarh", "Mvarh", "Gvarh", "VAh", "kVAh", "MVAh", "GVAh", "kW", "kW", "MW", "GW", "kvar",
                      "kvar", "Mvar", "Gvar", "VA", "kVA", "MVA", "GVA", "V", "A", "kV", "kA", "C", "K", "l", "m3",
                      "l/h", "m3/h", "m3xC", "ton", "ton/h", "h", "hh:mm:ss", "yy:mm:dd", "yyyy:mm:dd", "mm:dd", "",
                      "bar", "RTC", "ASCII", "m3 x 10", "ton x 10", "GJ x 10", "minutes", "Bitfield", "s", "ms", "days",
                      "RTC-Q", "Datetime");
 
+// Joules per energy unit, indexed by KMP unit code 0..12; 0 when the code is not an energy unit
+static constexpr float ENERGY_UNIT_JOULES[] PROGMEM = {0.0f, 3.6e3f, 3.6e6f, 3.6e9f,   3.6e12f,  1.0f,    1e3f,
+                                                       1e6f, 1e9f,   4.184f, 4.184e3f, 4.184e6f, 4.184e9f};
+static constexpr uint8_t KMP_UNIT_GJ_X10 = 57;
+
+static float energy_unit_joules(uint8_t unit_idx) {
+  if (unit_idx == KMP_UNIT_GJ_X10)
+    return 1e10f;
+  if (unit_idx >= std::size(ENERGY_UNIT_JOULES))
+    return 0.0f;
+  return progmem_load(&ENERGY_UNIT_JOULES[unit_idx]);
+}
+
+float convert_heat_energy(float value, uint8_t unit_idx, StringRef target_unit) {
+  const int16_t target_idx = progmem_string_table_find<KmpUnits>(target_unit.c_str(), target_unit.size());
+  const float from = energy_unit_joules(unit_idx);
+  const float to = energy_unit_joules(target_idx);
+  if (from == 0.0f || to == 0.0f) {
+    ESP_LOGW(TAG, "Cannot convert heat energy from '%s' to '%s'", LOG_STR_ARG(KmpUnits::get_log_str(unit_idx, 0)),
+             target_unit.c_str());
+    return value;
+  }
+  return value * (from / to);
+}
+
 void KamstrupKMPComponent::dump_config() {
   ESP_LOGCONFIG(TAG, "kamstrup_kmp:");
   LOG_UPDATE_INTERVAL(this);
 
-  LOG_SENSOR("  ", "Heat Energy", this->heat_energy_sensor_);
-  LOG_SENSOR("  ", "Power", this->power_sensor_);
-  LOG_SENSOR("  ", "Temperature 1", this->temp1_sensor_);
-  LOG_SENSOR("  ", "Temperature 2", this->temp2_sensor_);
-  LOG_SENSOR("  ", "Temperature Difference", this->temp_diff_sensor_);
-  LOG_SENSOR("  ", "Flow", this->flow_sensor_);
-  LOG_SENSOR("  ", "Volume", this->volume_sensor_);
+  LOG_SUB_SENSORS(this);
 
   for (const auto &custom : this->custom_sensors_) {
     LOG_SENSOR("  ", "Custom Sensor", custom.sensor);
@@ -245,7 +264,8 @@ void KamstrupKMPComponent::parse_command_message_(uint16_t command, const uint8_
 void KamstrupKMPComponent::set_sensor_value_(uint16_t command, float value, uint8_t unit_idx) {
   // Standard sensors
   if (command == CMD_HEAT_ENERGY && this->heat_energy_sensor_ != nullptr) {
-    this->heat_energy_sensor_->publish_state(value);
+    this->heat_energy_sensor_->publish_state(
+        convert_heat_energy(value, unit_idx, this->heat_energy_sensor_->get_unit_of_measurement_ref()));
   } else if (command == CMD_POWER && this->power_sensor_ != nullptr) {
     this->power_sensor_->publish_state(value);
   } else if (command == CMD_TEMP1 && this->temp1_sensor_ != nullptr) {

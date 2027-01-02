@@ -7,7 +7,7 @@ from esphome.core import ID, core_data_accessor
 import esphome.final_validate as fv
 from esphome.types import ConfigType
 
-from .. import uart_ns, validate_raw_data
+from .. import uart_ns
 
 DEPENDENCIES = ["uart"]
 DOMAIN = "uart_binary_sensor"
@@ -28,9 +28,7 @@ CONFIG_SCHEMA = (
         {
             cv.GenerateID(CONF_HUB_ID): cv.declare_id(UARTBinarySensorHub),
             # An empty pattern would match every byte; the hub's buffer index is a byte
-            cv.Required(CONF_DATA): cv.All(
-                validate_raw_data, cv.Length(min=1, max=255)
-            ),
+            cv.Required(CONF_DATA): cv.All(cv.raw_data, cv.Length(min=1, max=255)),
         }
     )
     .extend(uart.UART_DEVICE_SCHEMA)

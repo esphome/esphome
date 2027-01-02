@@ -512,6 +512,27 @@ def test_convert_typed_schema_with_an_empty_type(
     assert config_var["types"]["no_keys"] == {"config_vars": {}}
 
 
+@pytest.mark.parametrize(
+    ("kwargs", "expected"),
+    [
+        ({"key": "mode", "default_type": "a"}, "a"),
+        ({"key": "mode"}, None),
+    ],
+)
+def test_convert_typed_schema_default_type(
+    monkeypatch: pytest.MonkeyPatch, kwargs: dict, expected: str | None
+) -> None:
+    """A typed_schema's default type is dumped, so editors know the type key may be left out."""
+    types = {"a": cv.Schema({}), "b": cv.Schema({})}
+    schema = cv.typed_schema(types, **kwargs)
+    # cv.typed_schema was decorated before the script enabled extraction, so register it by hand
+    monkeypatch.setitem(_bls.ejs.typed_schemas, repr(schema), ((types,), kwargs))
+    config_var: dict = {}
+    _bls.convert(schema, config_var, "/test")
+
+    assert config_var.get("default_type") == expected
+
+
 def _schema(config_vars: dict | None = None, extends: list | None = None) -> dict:
     schema: dict = {}
     if config_vars is not None:
@@ -575,6 +596,52 @@ def test_shrink_drops_a_bare_validator_beside_config_vars(
         {"address": {"key": "Required"}}
     )
     assert output["other"]["schemas"]["CONFIG_SCHEMA"] == {"data_type": "check"}
+
+
+@pytest.mark.parametrize("direct_user", [False, True])
+@pytest.mark.parametrize("wrapper_first", [False, True])
+def test_shrink_spreads_a_simple_type_through_a_wrapper(
+    monkeypatch: pytest.MonkeyPatch, wrapper_first: bool, direct_user: bool
+) -> None:
+    """cv.All(raw_data, cv.Length()) has the data type of raw_data."""
+    output = {
+        "core": {"schemas": {"raw_data": {}}},
+        "mod": {"schemas": {"payload": _schema(None, ["core.raw_data"])}},
+        "one": {"schemas": {"CONFIG_SCHEMA": _schema(None, ["mod.payload"])}},
+        "two": {"schemas": {"CONFIG_SCHEMA": _schema(None, ["mod.payload"])}},
+    }
+    if direct_user:
+        output["three"] = {
+            "schemas": {"CONFIG_SCHEMA": _schema(None, ["core.raw_data"])}
+        }
+    if wrapper_first:
+        output = dict(reversed(output.items()))
+    _shrink(monkeypatch, output)
+
+    assert output["mod"]["schemas"] == {}
+    for mod in output.keys() - {"core", "mod"}:
+        assert output[mod]["schemas"]["CONFIG_SCHEMA"] == {"data_type": "raw_data"}
+
+
+@pytest.mark.parametrize(
+    ("validator", "expected"),
+    [
+        ({}, {"data_type": "gain"}),
+        ({"type": "integer"}, {"type": "integer", "data_type": "gain"}),
+    ],
+)
+def test_shrink_names_a_platform_type_after_its_validator(
+    monkeypatch: pytest.MonkeyPatch, validator: dict, expected: dict
+) -> None:
+    """The type of mod.sensor.gain is gain, not sensor."""
+    output = {
+        "mod.sensor": {"schemas": {"gain": validator}},
+        "one": {"schemas": {"CONFIG_SCHEMA": _schema(None, ["mod.sensor.gain"])}},
+        "two": {"schemas": {"CONFIG_SCHEMA": _schema(None, ["mod.sensor.gain"])}},
+    }
+    _shrink(monkeypatch, output)
+
+    assert output["one"]["schemas"]["CONFIG_SCHEMA"] == expected
 
 
 def test_shrink_inlined_schema_brings_its_own_extends(

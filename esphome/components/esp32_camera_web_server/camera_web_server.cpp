@@ -9,6 +9,7 @@
 
 #include <cstdlib>
 #include <esp_http_server.h>
+#include <sys/socket.h>
 #include <utility>
 
 namespace esphome::esp32_camera_web_server {
@@ -68,16 +69,27 @@ void CameraWebServer::setup() {
   camera::Camera::instance()->add_listener(this);
 }
 
+// Guards image_, which the main loop sets and the web server task takes and clears
+static Mutex image_lock;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
 void CameraWebServer::on_camera_image(const std::shared_ptr<camera::CameraImage> &image) {
   if (this->running_ && image->was_requested_by(camera::WEB_REQUESTER)) {
-    this->image_ = image;
+    locked_replace(image_lock, this->image_, image);
     xSemaphoreGive(this->semaphore_);
   }
 }
 
 void CameraWebServer::on_shutdown() {
+  this->stopping_ = true;
   this->running_ = false;
-  this->image_ = nullptr;
+  locked_replace(image_lock, this->image_, nullptr);
+  // Wake a handler waiting for a frame; httpd_stop() waits for it
+  if (this->semaphore_ != nullptr)
+    xSemaphoreGive(this->semaphore_);
+  // A client that stopped reading leaves the handler blocked in a send; shutting the socket down ends it
+  const int fd = this->client_fd_;
+  if (fd >= 0)
+    shutdown(fd, SHUT_RDWR);
   httpd_stop(this->httpd_);
   this->httpd_ = nullptr;
   if (this->semaphore_ != nullptr) {
@@ -101,14 +113,15 @@ void CameraWebServer::dump_config() {
 float CameraWebServer::get_setup_priority() const { return setup_priority::LATE; }
 
 void CameraWebServer::loop() {
+  // Runs once after a request ends, to drop a frame stored just after the handler cleared it
   if (!this->running_) {
-    this->image_ = nullptr;
+    locked_replace(image_lock, this->image_, nullptr);
+    this->disable_loop();
   }
 }
 
 std::shared_ptr<esphome::camera::CameraImage> CameraWebServer::wait_for_image_() {
-  std::shared_ptr<esphome::camera::CameraImage> image;
-  image.swap(this->image_);
+  std::shared_ptr<esphome::camera::CameraImage> image = locked_take(image_lock, this->image_);
 
   if (image)
     return image;
@@ -116,11 +129,11 @@ std::shared_ptr<esphome::camera::CameraImage> CameraWebServer::wait_for_image_()
   // Keep waiting until a frame really shows up, rather than trusting a single
   // take() to mean one is there.
   //
-  // on_camera_image() gives the semaphore for every frame it accepts, but the
-  // swap above hands frames out without taking it, so as soon as the camera is
-  // faster than this task for one frame the (binary) semaphore is left
+  // on_camera_image() gives the semaphore for every frame it accepts, but
+  // locked_take() above hands frames out without taking it, so as soon as the
+  // camera is faster than this task for one frame the (binary) semaphore is left
   // signalled by a frame that has already been consumed. The next take() then
-  // returns immediately with nothing to swap in, and the caller reports a lost
+  // returns immediately with no frame stored, and the caller reports a lost
   // frame and closes the stream -- after an arbitrary number of good frames,
   // which is exactly when the camera happens to fall behind for one iteration.
   //
@@ -132,7 +145,7 @@ std::shared_ptr<esphome::camera::CameraImage> CameraWebServer::wait_for_image_()
     if (elapsed >= IMAGE_REQUEST_TIMEOUT)
       break;
     xSemaphoreTake(this->semaphore_, pdMS_TO_TICKS(IMAGE_REQUEST_TIMEOUT - elapsed));
-    image.swap(this->image_);
+    image = locked_take(image_lock, this->image_);
     if (image)
       break;
   }
@@ -143,8 +156,16 @@ std::shared_ptr<esphome::camera::CameraImage> CameraWebServer::wait_for_image_()
 esp_err_t CameraWebServer::handler_(struct httpd_req *req) {
   esp_err_t res = ESP_FAIL;
 
-  this->image_ = nullptr;
+  locked_replace(image_lock, this->image_, nullptr);
+  this->client_fd_ = httpd_req_to_sockfd(req);
   this->running_ = true;
+  // Checked after storing client_fd_ and setting running_, so a request that starts during on_shutdown() is
+  // either turned away here or has its socket shut down and running_ cleared by it
+  if (this->stopping_) {
+    this->running_ = false;
+    this->client_fd_ = -1;
+    return ESP_FAIL;
+  }
 
   switch (this->mode_) {
     case STREAM:
@@ -157,7 +178,9 @@ esp_err_t CameraWebServer::handler_(struct httpd_req *req) {
   }
 
   this->running_ = false;
-  this->image_ = nullptr;
+  this->client_fd_ = -1;
+  locked_replace(image_lock, this->image_, nullptr);
+  this->enable_loop_soon_any_context();
   return res;
 }
 

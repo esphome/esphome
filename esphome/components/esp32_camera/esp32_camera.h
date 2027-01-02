@@ -155,36 +155,20 @@ enum class CaptureState : uint8_t {
 #endif  // USE_ESP32_CAMERA_CAPTURE
 
 /* ---------------- CameraImage class ---------------- */
-class ESP32CameraImage : public camera::CameraImage {
+class ESP32CameraImage : public camera::RequestedImage {
  public:
   ESP32CameraImage(camera_fb_t *buffer, uint8_t requester);
   camera_fb_t *get_raw_buffer();
   uint8_t *get_data_buffer() override;
   size_t get_data_length() override;
-  bool was_requested_by(camera::CameraRequester requester) const override;
 
  protected:
   camera_fb_t *buffer_;
-  uint8_t requesters_;
 };
 
 struct CameraImageData {
   uint8_t *data;
   size_t length;
-};
-
-/* ---------------- CameraImageReader class ---------------- */
-class ESP32CameraImageReader : public camera::CameraImageReader {
- public:
-  void set_image(std::shared_ptr<camera::CameraImage> image) override;
-  size_t available() const override;
-  uint8_t *peek_data_buffer() override;
-  void consume_data(size_t consumed) override;
-  void return_image() override;
-
- protected:
-  std::shared_ptr<ESP32CameraImage> image_;
-  size_t offset_{0};
 };
 
 /* ---------------- ESP32Camera class ---------------- */
@@ -318,7 +302,7 @@ class ESP32Camera final : public camera::Camera {
 
   /// Add a listener to receive camera events
   void add_listener(camera::CameraListener *listener) override { this->listeners_.push_back(listener); }
-  camera::CameraImageReader *create_image_reader() override;
+  camera::CameraImageReader *create_image_reader() override { return new camera::SharedImageReader(); }  // NOLINT
 
  protected:
   /* internal methods */

@@ -2,15 +2,13 @@
 #if defined(USE_ESP8266) && defined(USE_ARDUINO) && defined(USE_MDNS)
 
 #include <ESP8266mDNS.h>
-#include "esphome/components/network/ip_address.h"
-#include "esphome/components/network/util.h"
+#include <LwipIntf.h>
+#include "esphome/components/wifi/wifi_component.h"
 #include "esphome/core/application.h"
 #include "esphome/core/hal.h"
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 #include "mdns_component.h"
-// wifi_component.h is pulled in transitively by mdns_component.h when
-// USE_MDNS_WIFI_LISTENER is defined.
 
 namespace esphome::mdns {
 
@@ -35,17 +33,21 @@ class GuardedMDNSResponder : public ::esp8266::MDNSImplementation::MDNSResponder
     // begin() and the scheduled netif callback restart, never update() or close(), so the
     // context cannot change underneath this call.
     ctx->onRx([this]() {
-      if (!this->in_loop_call_) {
-        this->_callProcess();
-      }
+      if (!this->in_loop_call_)
+        this->drain_();
     });
     this->in_loop_call_ = true;
     (this->*fn)();
-    // close() releases the context; a yield in here queues further packets for this loop too
-    while (this->m_pUDPContext != nullptr && this->m_pUDPContext->next()) {
-      this->_parseMessage();
-    }
+    // A yield in here queues further packets for this drain too
+    this->drain_();
     this->in_loop_call_ = false;
+  }
+
+  // UdpContext frees a packet only on the next next() call, so draining keeps none held (up to 1.5 KB).
+  // close() releases the context.
+  void drain_() {
+    while (this->m_pUDPContext != nullptr && this->m_pUDPContext->next())
+      this->_parseMessage();
   }
 
   volatile bool in_loop_call_{false};
@@ -93,7 +95,6 @@ static void register_esp8266(MDNSComponent *, StaticVector<MDNSService, MDNS_SER
 
 #ifdef USE_MDNS_EVENT_DRIVEN_POLLING
 void MDNSComponent::poll_() {
-#ifdef USE_MDNS_WIFI_LISTENER
   // MDNS.update() can suspend the loop in UdpContext::sendTimeout() while a send is
   // failing (radio off-channel during a roam scan, or mid reconnect); an incoming
   // packet then re-enters LEAmDNS from lwIP and corrupts shared UdpContext state.
@@ -102,7 +103,6 @@ void MDNSComponent::poll_() {
   auto *wifi = wifi::global_wifi_component;
   if (wifi->is_roaming() || (!wifi->is_connected() && !wifi->is_ap_active()))
     return;
-#endif
   mdns_responder.update_guarded();
 }
 #endif
@@ -113,25 +113,12 @@ void MDNSComponent::setup() {
   this->disable_loop();
 #endif
   this->setup_buffers_and_register_(register_esp8266);
-#ifdef USE_MDNS_WIFI_LISTENER
-  // LEAmDNS's own LwipIntf::statusChangeCB drives _restart() on netif changes; we just
-  // arm the window around the initial probe/announce and each reconnect. Unconditional
-  // here is safe: setup_priority::AFTER_CONNECTION guarantees the network is up.
-  wifi::global_wifi_component->add_ip_state_callback(bind_method<&MDNSComponent::on_ip_state_>(this));
+#ifdef USE_MDNS_EVENT_DRIVEN_POLLING
+  // LEAmDNS restarts on every netif change (a new address, the fallback AP); poll after each one
+  LwipIntf::statusChangeCB([this](netif *) { this->start_polling_window_(); });
   this->start_polling_window_();
 #endif
 }
-
-#ifdef USE_MDNS_WIFI_LISTENER
-void MDNSComponent::on_ip_state_(const network::IPAddresses &ips, const network::IPAddress &,
-                                 const network::IPAddress &) {
-  // IP listener only fires on acquisition (not loss), so any notification is a fresh
-  // IP worth re-arming for. start_polling_window_() is idempotent.
-  if (ips[0].is_set()) {
-    this->start_polling_window_();
-  }
-}
-#endif
 
 void MDNSComponent::on_shutdown() {
   mdns_responder.close_guarded();

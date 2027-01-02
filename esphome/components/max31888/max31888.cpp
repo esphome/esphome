@@ -33,11 +33,8 @@ bool MAX31888Sensor::send_checked_command_(uint8_t command) {
 }
 
 void MAX31888Sensor::setup() {
-  if (!this->check_address_or_index_())
-    return;
-  if (!this->send_checked_command_(MAX31888_COMMAND_SOFT_RESET)) {
-    this->mark_failed();
-  }
+  if (this->check_address_or_index_(true))
+    this->reset_done_ = this->send_checked_command_(MAX31888_COMMAND_SOFT_RESET);
 }
 
 void MAX31888Sensor::dump_config() {
@@ -51,15 +48,32 @@ void MAX31888Sensor::dump_config() {
 }
 
 void MAX31888Sensor::update() {
-  if (this->address_ == 0)
+  if (this->updating_)
     return;
+  this->updating_ = true;
+  if (this->address_ == 0) {
+    if (!this->find_late_address_()) {
+      this->status_set_warning(LOG_STR("no sensor selected"));
+      this->abort_update_();
+      return;
+    }
+    char address_buf[format_hex_prefixed_size(sizeof(uint64_t))];
+    ESP_LOGI(TAG, "'%s': Found sensor %s", LOG_STR_ARG(this->get_log_name()),
+             format_hex_prefixed_to(address_buf, this->address_));
+    this->status_clear_warning();
+  }
 
-  if (!this->send_checked_command_(MAX31888_COMMAND_START_CONVERSION)) {
-    this->publish_state(NAN);
+  // Catch up on the reset when the sensor did not answer in setup()
+  if (!this->reset_done_)
+    this->reset_done_ = this->send_checked_command_(MAX31888_COMMAND_SOFT_RESET);
+  if (!this->reset_done_ || !this->send_checked_command_(MAX31888_COMMAND_START_CONVERSION)) {
+    this->abort_update_();
     return;
   }
 
   this->set_timeout(CONVERSION_TIMEOUT_ID, MAX31888_CONVERSION_TIME_MS, [this] {
+    // Cleared before the result is published, so an automation can start the next conversion from it
+    this->updating_ = false;
     int16_t raw;
     if (!this->read_temperature_(raw)) {
       this->publish_state(NAN);

@@ -20,6 +20,7 @@
 #include "esphome/core/component.h"
 #include "esphome/core/entity_base.h"
 #include "esphome/core/entity_includes.h"
+#include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 #include "esphome/core/string_ref.h"
 #ifdef USE_PROVISIONING
@@ -215,6 +216,17 @@ class APIServer final : public Component
   ESPHOME_ALWAYS_INLINE ActiveClientsView active_clients() const {
     return {this->clients_.data(), this->clients_.data() + this->api_connection_count_};
   }
+#ifdef USE_UPDATE_CLIENT_CHECK
+  /// Whether update checks keep the release notes: false only while the one authenticated client checks update
+  /// manifests and neither MQTT nor an automation reads them. Main loop only.
+  bool update_summary_needed() const;
+  /// Makes the connection an update checker or not, from its hello
+  void set_update_checker(APIConnection *conn, bool checker);
+  /// How many update checkers come before this connection
+  uint8_t update_checker_order(const APIConnection *conn) const;
+  /// Changes whenever the order of update checkers in the client list changes
+  uint8_t update_checkers_moved() const { return this->update_checkers_moved_; }
+#endif
 
 #ifdef USE_API_HOMEASSISTANT_STATES
   struct HomeAssistantStateSubscription {
@@ -336,6 +348,7 @@ class APIServer final : public Component
   /// checked at_client_limit_() first
   APIConnection *add_client_(std::unique_ptr<socket::Socket> sock);
   bool at_client_limit_() const { return this->api_connection_count_ >= MAX_API_CONNECTIONS; }
+  friend class testing::APITestPeer;
 #ifdef USE_API_OUTGOING_CONNECTION
   // Returns the new connection, or nullptr (socket dropped) when at the limit
   APIConnection *add_outgoing_client_(std::unique_ptr<socket::Socket> sock);
@@ -347,6 +360,11 @@ class APIServer final : public Component
 #ifdef USE_API_IDLE_LOOP_OFF
   // Turns the loop off when nothing is pending, with a timeout for the next timed check
   void idle_loop_off_(uint32_t now);
+#endif
+#ifdef USE_CAMERA
+  // How long a loop() pass may take before it stops sending camera images
+  static constexpr uint32_t CAMERA_SEND_BUDGET_MS = 10;
+  void send_camera_images_();
 #endif
 
 #ifdef USE_PROVISIONING
@@ -459,6 +477,9 @@ class APIServer final : public Component
   bool action_response_unsent_{false};  // a pending call waits for its "Not sent"
 #endif
   uint8_t api_connection_count_{0};
+#ifdef USE_UPDATE_CLIENT_CHECK
+  uint8_t update_checkers_moved_{0};
+#endif
 #ifdef USE_API_OUTGOING_CONNECTION
   // Connected clients whose hello declared them a dial-back target
   uint8_t outgoing_target_count_{0};
@@ -466,6 +487,9 @@ class APIServer final : public Component
 #if defined(USE_PROVISIONING) && defined(USE_API_NOISE)
   // Index assigned by the provisioning manager for reporting this transport's state.
   uint8_t provisioning_source_{0};
+#endif
+#ifdef USE_CAMERA
+  HighFrequencyLoopRequester camera_high_freq_;  // while a client has image data left
 #endif
 
 #ifdef USE_NOISE_SPARE_EPHEMERAL

@@ -22,6 +22,7 @@
 #include "esphome/components/camera/camera.h"
 #endif
 
+#include <cstdlib>
 #include <functional>
 #include <vector>
 
@@ -58,8 +59,14 @@ static constexpr size_t MAX_INITIAL_BATCH_SIZE = 34;
 static_assert(MAX_MESSAGES_PER_BATCH >= MAX_INITIAL_BATCH_SIZE,
               "MAX_MESSAGES_PER_BATCH must be >= MAX_INITIAL_BATCH_SIZE");
 
+#ifdef USE_UPDATE_CLIENT_CHECK
+/// HelloRequest.client_features: the client answers UpdateCheckRequest
+static constexpr uint32_t CLIENT_FEATURE_UPDATE_CHECKS = 1 << 0;
+#endif
+
 namespace testing {
 class EmptyMessageBatchTest;
+class APITestPeer;
 class EntityIteratorTest;
 class PingResponseTest;
 }  // namespace testing
@@ -74,9 +81,13 @@ bool bench_send_sensor_state(APIConnection *conn, EntityBase *sensor);
 
 class APIConnection final : public APIServerConnectionBase {
  public:
+  // Non-throwing, so a failed new returns nullptr and the client is refused instead of the device restarting
+  static void *operator new(size_t size) noexcept { return malloc(size); }  // NOLINT(cppcoreguidelines-no-malloc)
+  static void operator delete(void *ptr) { free(ptr); }                     // NOLINT(cppcoreguidelines-no-malloc)
   friend class APIServer;
   friend class EntityIterator;
   friend class testing::EmptyMessageBatchTest;
+  friend class testing::APITestPeer;
   friend class testing::EntityIteratorTest;
   friend class testing::PingResponseTest;
 #ifdef USE_BENCHMARK
@@ -111,7 +122,8 @@ class APIConnection final : public APIServerConnectionBase {
   // One handler per received message, generated from api.proto
 #include "api_pb2_handlers.h"
 #ifdef USE_CAMERA
-  void set_camera_state(std::shared_ptr<camera::CameraImage> image);
+  // Returns whether this connection took the image to send
+  bool set_camera_state(std::shared_ptr<camera::CameraImage> image);
 #endif
   void try_send_log_message(int level, const char *line, size_t message_len);
 #ifdef USE_API_HOMEASSISTANT_SERVICES
@@ -141,6 +153,11 @@ class APIConnection final : public APIServerConnectionBase {
   void send_event(event::Event *event);
 #endif
 
+#ifdef USE_UPDATE_CLIENT_CHECK
+  /// A client whose hello set CLIENT_FEATURE_UPDATE_CHECKS checks update manifests for the device; the hello
+  /// authenticates it
+  bool is_update_checker() const { return this->flags_.update_checks; }
+#endif
 #ifdef USE_API_HOMEASSISTANT_STATES
 #ifdef USE_API_WIZARD_LINKED_INPUTS
   /// Tell this client about the subscriptions whose entity id is stored in the given buffer, as the buffer changed
@@ -243,7 +260,8 @@ class APIConnection final : public APIServerConnectionBase {
   bool send_message_or_fatal_(uint32_t payload_size, uint16_t message_type, MessageEncodeFn encode_fn, const void *msg);
 
 #ifdef USE_CAMERA
-  void try_send_camera_image_();
+  // Sends the next chunk of the image; false when there is none or the socket takes no more
+  bool try_send_camera_image_();
 #endif
 
 #ifdef USE_STORE_YAML
@@ -253,6 +271,11 @@ class APIConnection final : public APIServerConnectionBase {
   size_t store_yaml_pos_{STORE_YAML_IDLE};
 #endif
 
+#ifdef USE_UPDATE_CLIENT_CHECK
+  /// A new checker is asked about each update entity not checked since boot or with an update available; a new
+  /// client that reads the release notes from the device gets them back where a check dropped them
+  void ask_update_checks_();
+#endif
 #ifdef USE_API_HOMEASSISTANT_STATES
   void process_state_subscriptions_();
   bool send_state_subscription_(const char *entity_id, const char *attribute, bool once);
@@ -399,7 +422,7 @@ class APIConnection final : public APIServerConnectionBase {
   // Function pointer type for message encoding
   using MessageCreatorPtr = uint16_t (*)(EntityBase *, APIConnection *, uint32_t remaining_size);
 
-  // DeferredBatch here (16 bytes, 4-byte aligned)
+  // DeferredBatch here (12 bytes, 4-byte aligned)
   DeferredBatch deferred_batch_;
 
   // Group 5: Pack all small members together to minimize padding
@@ -431,10 +454,13 @@ class APIConnection final : public APIServerConnectionBase {
 #ifdef USE_SERIAL_PROXY_USB_IDENTITY
     uint8_t serial_proxy_identity_subscription : 1;
 #endif
+#ifdef USE_UPDATE_CLIENT_CHECK
+    uint8_t update_checks : 1;  // Hello set CLIENT_FEATURE_UPDATE_CHECKS
+#endif
 #ifdef USE_API_LOOPBACK_CLIENTS
     uint8_t loopback : 1;  // Peer is on the IPv4 loopback address; kept while the network is down
 #endif
-  } flags_{};  // 2 bytes, unless all five optional flags above are compiled in
+  } flags_{};  // 2 bytes, unless five or more of the six optional flags above are compiled in
 
   // 2-byte type immediately after flags_
   uint16_t batch_message_type_{0};  // Current message type during batch encoding
@@ -523,11 +549,19 @@ class APIConnection final : public APIServerConnectionBase {
                            uint8_t aux_data_index = DeferredBatch::AUX_DATA_UNUSED);
 
   // Helper function to schedule a deferred message with known message type
-  void schedule_message_(EntityBase *entity, uint16_t message_type, uint8_t estimated_size,
+  // False when the batch could not grow; the client is then marked for removal
+  bool schedule_message_(EntityBase *entity, uint16_t message_type, uint8_t estimated_size,
                          uint8_t aux_data_index = DeferredBatch::AUX_DATA_UNUSED) {
+    // A queued item means the batch timer already runs
+    if (this->deferred_batch_.is_queued(entity, message_type))
+      return true;
     this->start_batch_timer_if_empty_();
-    this->deferred_batch_.add_item(entity, message_type, estimated_size, aux_data_index);
+    if (this->deferred_batch_.try_append(entity, message_type, estimated_size, aux_data_index)) [[likely]]
+      return true;
+    return this->schedule_grow_(entity, message_type, estimated_size, aux_data_index);
   }
+  // The batch is full: grow it, or drop the client when that fails
+  bool schedule_grow_(EntityBase *entity, uint16_t message_type, uint8_t estimated_size, uint8_t aux_data_index);
 
   // Helper function to schedule a high priority message at the front of the batch
   // Out-of-line: callers (send_shutdown_disconnect_, check_keepalive_) are cold paths

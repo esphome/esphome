@@ -90,8 +90,6 @@ class SourceSpeaker final : public speaker::Speaker, public Component {
   void set_parent(MixerSpeaker *parent) { this->parent_ = parent; }
   void set_timeout(uint32_t ms) { this->timeout_ms_ = ms; }
 
-  std::weak_ptr<audio::RingBufferAudioSource> get_audio_source() { return this->audio_source_; }
-
  protected:
   friend class MixerSpeaker;
   bool has_unplayed_audio() const override;
@@ -101,6 +99,7 @@ class SourceSpeaker final : public speaker::Speaker, public Component {
 
   MixerSpeaker *parent_;
 
+  // Written on the main loop; read by the mixer task (audio_source_) and play()'s task (ring_buffer_), under a lock
   std::shared_ptr<audio::RingBufferAudioSource> audio_source_;
   std::weak_ptr<ring_buffer::RingBuffer> ring_buffer_;
 
