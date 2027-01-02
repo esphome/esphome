@@ -266,16 +266,20 @@ void TCS34725Component::update() {
              this->integration_time_, integration_time_next, regval_atime, this->gain_, raw_c, this->gain_reg_);
 
     if (this->integration_reg_ != regval_atime || gain_reg_val_new != this->gain_reg_) {
-      this->integration_reg_ = regval_atime;
-      this->gain_reg_ = gain_reg_val_new;
-      set_gain((TCS34725Gain) gain_reg_val_new);
-      if (this->write_config_register_(TCS34725_REGISTER_ATIME, this->integration_reg_) != i2c::ERROR_OK ||
-          this->write_config_register_(TCS34725_REGISTER_CONTROL, this->gain_reg_) != i2c::ERROR_OK) {
-        this->mark_failed(LOG_STR(ESP_LOG_MSG_COMM_FAIL));
+      // Only update the cached settings once the chip has accepted them, so a failed write is retried next time
+      if (this->write_config_register_(TCS34725_REGISTER_ATIME, regval_atime) != i2c::ERROR_OK) {
+        this->status_set_warning();
         ESP_LOGW(TAG, "TCS34725I update timing failed!");
-      } else {
-        this->integration_time_ = integration_time_next;
+        return;
       }
+      this->integration_reg_ = regval_atime;
+      this->integration_time_ = integration_time_next;
+      if (this->write_config_register_(TCS34725_REGISTER_CONTROL, gain_reg_val_new) != i2c::ERROR_OK) {
+        this->status_set_warning();
+        ESP_LOGW(TAG, "TCS34725I update gain failed!");
+        return;
+      }
+      this->set_gain((TCS34725Gain) gain_reg_val_new);
     }
   }
   this->status_clear_warning();
