@@ -288,18 +288,15 @@ bool MipiCsiCamera::init_rotation_(size_t frame_size) {
   esp_err_t err = ppa_register_client(&client_config, &this->ppa_);
   if (err != ESP_OK) {
     ESP_LOGE(TAG, "Setting up the rotation hardware failed: %s", esp_err_to_name(err));
-    this->ppa_ = nullptr;
     return false;
   }
 
-  // The PPA needs the buffer's size in whole cache lines, which are at most 128 bytes
-  static constexpr size_t CACHE_LINE_SIZE = 128;
-  const size_t aligned_size = (frame_size + CACHE_LINE_SIZE - 1) / CACHE_LINE_SIZE * CACHE_LINE_SIZE;
+  // Allocated in whole cache lines, as the PPA needs
   jpeg_encode_memory_alloc_cfg_t memory_config{};
   memory_config.buffer_direction = JPEG_ENC_ALLOC_OUTPUT_BUFFER;
-  this->rotated_ = static_cast<uint8_t *>(jpeg_alloc_encoder_mem(aligned_size, &memory_config, &this->rotated_size_));
+  this->rotated_ = static_cast<uint8_t *>(jpeg_alloc_encoder_mem(frame_size, &memory_config, &this->rotated_size_));
   if (this->rotated_ == nullptr) {
-    ESP_LOGE(TAG, "Failed to allocate %zu byte rotation buffer", aligned_size);
+    ESP_LOGE(TAG, "Failed to allocate %zu byte rotation buffer", frame_size);
     return false;
   }
   return true;
