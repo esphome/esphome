@@ -2,6 +2,7 @@ import esphome.codegen as cg
 from esphome.components import fan
 import esphome.config_validation as cv
 from esphome.const import CONF_OPTIMISTIC, CONF_SPEED_COUNT, CONF_SWITCH_DATAPOINT
+import esphome.final_validate as fv
 
 from .. import CONF_SEND_ONLY, CONF_TUYA_ID, Tuya, hub_is_send_only, tuya_ns
 
@@ -35,7 +36,7 @@ CONFIG_SCHEMA = cv.All(
 def _final_validate(config):
     if config.get(CONF_OPTIMISTIC) is not False:
         return
-    hub = hub_is_send_only(config[CONF_TUYA_ID])
+    hub = fv.get_declaring_config(config[CONF_TUYA_ID])
     if isinstance(hub, dict) and hub.get(CONF_SEND_ONLY):
         raise cv.Invalid(
             f"{CONF_OPTIMISTIC}: false cannot be used with a {CONF_SEND_ONLY} hub, "
