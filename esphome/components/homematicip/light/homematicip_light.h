@@ -19,7 +19,7 @@ class HomematicIPLight final : public light::LightOutput {
  protected:
   Device *const device_;
   light::LightState *state_{nullptr};
-  bool relay_state_{false};  // As last reported
+  uint8_t relay_state_{0};  // As last reported
   bool is_set_up_{false};
   bool has_command_{false};
 };

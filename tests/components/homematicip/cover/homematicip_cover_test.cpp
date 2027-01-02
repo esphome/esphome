@@ -157,6 +157,17 @@ class CoverTest : public AccessPointTest {
   }
   void stop_() { this->cover_->make_call().set_command_stop().perform(); }
   void move_(float position) { this->cover_->make_call().set_position(position).perform(); }
+  // The last one is sent at once. The next one has to wait.
+  void use_all_commands_(float last_position, uint32_t gap = 500) {
+    this->radio_.is_polite = true;  // A lost answer would delay a command until the next one replaces it
+    this->wait_for_free_commands_();
+    for (int i = 0; i < 9; i++) {
+      this->move_(i % 2 == 0 ? 0.5f : 0.52f);
+      this->run_(500);
+    }
+    this->move_(last_position);
+    this->run_(gap);
+  }
   // As if it was opened by hand long ago
   void open_(FakeShutter &shutter) {
     this->run_(20000);
@@ -304,6 +315,67 @@ TEST_F(CoverTest, AStopTriesABusyChannelAgain) {
   }
 }
 
+// After any number of moves, so also when the last free one is used up
+TEST_F(CoverTest, AStopIsNeverLimited) {
+  this->pair_(this->shutter_);
+  for (int before = 1; before < 25; before++) {
+    this->open_(this->shutter_);
+    for (int i = 0; i < before; i++) {
+      this->move_(i % 2 == 0 ? 0.1f : 0.9f);
+      this->run_(i < before - 1 ? 150 : before);  // Also before the last one was sent
+    }
+    EXPECT_LT(this->stop_and_wait_(), 2000u) << before;
+    this->run_(100000);
+    EXPECT_EQ(this->shutter_.received.back(), (Bytes{3, 4})) << before;
+    EXPECT_EQ(this->shutter_.direction, 0) << before;
+  }
+}
+
+// Although nobody replies
+TEST_F(CoverTest, StopsDoNotDelayTheNextMove) {
+  this->pair_(this->shutter_);
+  for (int i = 0; i < 12; i++) {
+    this->move_(i % 2 / 10.0f);
+    this->run_(1500);
+  }
+  this->shutter_.paired = false;
+  for (int i = 0; i < 60; i++) {
+    this->stop_();
+    this->run_(1000);
+  }
+  this->shutter_.paired = true;
+  this->shutter_.received.clear();
+  this->move_(0.9f);
+  this->run_(35000);
+  EXPECT_FLOAT_EQ(this->shutter_.level, 180);
+}
+
+// The move comes later, but still after the stop, also if that was ignored first
+TEST_F(CoverTest, AMoveThatHasToWaitDoesNotReplaceAStop) {
+  this->pair_(this->shutter_);
+  for (const bool only_confirms : {false, true}) {
+    for (const bool is_ignored : {false, true}) {
+      this->shutter_.only_confirms = false;
+      this->open_(this->shutter_);
+      for (int i = 0; i < 10; i++) {
+        this->move_(i % 2 / 10.0f);  // It moves down all the time
+        this->run_(1500);
+      }
+      this->shutter_.only_confirms = only_confirms;
+      this->shutter_.ignored = is_ignored;
+      this->shutter_.received.clear();
+      this->stop_();
+      this->move_(0.9f);
+      this->run_(5000);
+      EXPECT_EQ(this->shutter_.received, std::vector<Bytes>(1 + is_ignored, Bytes{3, 4}));
+      EXPECT_EQ(this->shutter_.direction, 0);
+      this->run_(40000);
+      EXPECT_EQ(this->shutter_.received.back(), (Bytes{0x86, 4, 8, 180, 8, 0}));
+      EXPECT_FLOAT_EQ(this->shutter_.level, 180);
+    }
+  }
+}
+
 // By an automation that got stuck
 TEST_F(CoverTest, MovesRepliesAndAnswersLeaveAirtimeForAStop) {
   this->pair_(this->shutter_);
@@ -314,7 +386,7 @@ TEST_F(CoverTest, MovesRepliesAndAnswersLeaveAirtimeForAStop) {
     this->run_(60);
   }
   for (int i = 0; i < 1000; i++) {
-    this->move_(i % 2 / 2.0f);
+    this->device_->send_next_step({0x86, 4, 8, uint8_t(i % 2 * 100), 8, 0});  // Unlike a move, it is not limited
     this->run_(300);
   }
   for (int i = 0; i < 200; i++) {
@@ -490,6 +562,197 @@ TEST_F(CoverTest, FollowsItsButtons) {
   this->run_(20000);
   EXPECT_FLOAT_EQ(this->cover_->position, 0);
   EXPECT_EQ(this->cover_->current_operation, cover::COVER_OPERATION_IDLE);
+}
+
+TEST_F(CoverTest, AMoveThatWaitsDoesNotUndoWhatSomeoneDidByHand) {
+  this->pair_(this->shutter_);
+  for (const bool by_hand : {true, false}) {
+    this->use_all_commands_(0.52f);
+    this->run_(12000);
+    ASSERT_EQ(this->shutter_.direction, 0);
+    this->shutter_.received.clear();
+    this->move_(1);
+    this->run_(500);
+    ASSERT_TRUE(this->shutter_.received.empty());
+    if (by_hand) {
+      this->shutter_.move(0);
+      this->shutter_.report(this->shutter_.status(), 0x85);
+    }
+    this->run_(50000);
+    EXPECT_FLOAT_EQ(this->shutter_.level, by_hand ? 0 : 200);
+    EXPECT_FLOAT_EQ(this->cover_->position, by_hand ? 0 : 1);
+  }
+}
+
+TEST_F(CoverTest, AMoveThatWaitsIsDroppedWhenSomeoneStopsTheShutter) {
+  this->pair_(this->shutter_);
+  for (const bool by_hand : {true, false}) {
+    this->use_all_commands_(0);
+    this->move_(1);
+    this->run_(2000);
+    ASSERT_EQ(this->shutter_.direction, 0xA0);
+    if (by_hand) {
+      this->shutter_.direction = 0;
+      this->shutter_.report(this->shutter_.status(), 0x85);
+    }
+    const float level = this->shutter_.level;
+    this->run_(50000);
+    EXPECT_FLOAT_EQ(this->shutter_.level, by_hand ? level : 200);
+  }
+}
+
+// Without a report that it stopped in between. The command that waits could be sent before it gets there.
+TEST_F(CoverTest, AMoveThatWaitsIsDroppedWhenSomeoneTurnsTheShutterAround) {
+  this->pair_(this->shutter_);
+  for (const bool is_opening : {false, true}) {
+    SCOPED_TRACE(is_opening);
+    this->shutter_.level = this->shutter_.target = is_opening ? 0 : 200;  // So that it is on its way for long
+    this->use_all_commands_(is_opening ? 1 : 0);
+    this->move_(0.3f);
+    this->run_(11000);
+    ASSERT_EQ(this->shutter_.direction, is_opening ? 0x90 : 0xA0);
+    const int commands = this->shutter_.commands;
+    this->shutter_.move(is_opening ? 0 : 200);
+    this->shutter_.report(this->shutter_.status(), 0x85);
+    this->run_(60000);
+    EXPECT_EQ(this->shutter_.commands, commands);
+    EXPECT_FLOAT_EQ(this->shutter_.level, is_opening ? 0 : 200);
+  }
+}
+
+// The hub turned it around, but a report from before comes after the answer. Then one shows the new direction.
+TEST_F(CoverTest, ALateReportAfterACommandIsNotByHand) {
+  this->pair_(this->shutter_);
+  for (const bool is_opening : {false, true}) {
+    SCOPED_TRACE(is_opening);
+    this->radio_.is_polite = true;
+    this->wait_for_free_commands_();
+    this->move_(0.5f);
+    this->run_(20000);
+    this->wait_for_free_commands_();
+    for (int i = 0; i < 9; i++) {
+      this->move_(is_opening ? 0 : 1);
+      this->run_(300);
+    }
+    this->run_(1000);
+    ASSERT_EQ(this->shutter_.direction, is_opening ? 0xA0 : 0x90);
+    const Bytes before = this->shutter_.status();
+    this->move_(is_opening ? 1 : 0);
+    this->run_(300);
+    ASSERT_EQ(this->shutter_.direction, is_opening ? 0x90 : 0xA0);
+    this->move_(0.3f);
+    this->run_(100);
+    ASSERT_TRUE(this->device_->has_waiting_command());
+    this->shutter_.report(before, 0x85);
+    this->run_(3000);
+    EXPECT_TRUE(this->device_->has_waiting_command());
+    this->run_(60000);
+    EXPECT_FLOAT_EQ(this->shutter_.level, 60);
+  }
+}
+
+// Its state says nothing new about the last move, which was answered long ago
+TEST_F(CoverTest, AMoveThatWaitsIsDroppedByHandAlsoAfterAQuestion) {
+  this->pair_(this->shutter_);
+  this->use_all_commands_(0);
+  this->move_(1);
+  this->run_(2000);
+  this->device_->request_status();
+  this->run_(1000);
+  ASSERT_EQ(this->shutter_.direction, 0xA0);
+  this->shutter_.direction = 0;
+  this->shutter_.report(this->shutter_.status(), 0x85);
+  const float level = this->shutter_.level;
+  this->run_(50000);
+  EXPECT_FLOAT_EQ(this->shutter_.level, level);
+}
+
+// The second command came before the first one was confirmed
+TEST_F(CoverTest, AMoveThatWaitsAfterAQuickCommandDoesNotUndoWhatSomeoneDidByHand) {
+  this->pair_(this->shutter_);
+  for (const bool stops : {false, true}) {
+    for (const uint32_t gap : {20, 60, 100, 300}) {
+      SCOPED_TRACE(::testing::Message() << stops << " after " << gap);
+      if (stops) {
+        this->use_all_commands_(0);
+        this->run_(3000);
+        this->stop_();
+        this->run_(gap);
+      } else {
+        this->use_all_commands_(0.52f, gap);
+      }
+      this->move_(1);
+      this->run_(12000);
+      ASSERT_EQ(this->shutter_.direction, 0);
+      this->shutter_.move(0);
+      this->shutter_.report(this->shutter_.status(), 0x85);
+      this->run_(60000);
+      EXPECT_FLOAT_EQ(this->shutter_.level, 0);
+    }
+  }
+}
+
+// As recorded, it turns its slats after the move. Then only the other channel moves all the time.
+TEST_F(CoverTest, TurningTheSlatsIsNotByHand) {
+  this->pair_(this->shutter_);
+  this->use_all_commands_(0);
+  this->move_(1);
+  this->run_(2000);
+  for (const auto &[slats, flags] : {std::pair<uint8_t, uint8_t>{0xC8, 0x3F}, {0x5A, 0xAF}}) {
+    this->shutter_.report({0x02, 0x80, 0x15, 3, 103, slats, flags, 4, 0, 0, 0x93}, 0x85);
+    this->run_(500);
+  }
+  this->run_(50000);
+  EXPECT_FLOAT_EQ(this->shutter_.level, 200);
+}
+
+// In case the slats turn the other way after a move. The level can be one step beside the target.
+TEST_F(CoverTest, TurningTheSlatsTheOtherWayIsNotByHand) {
+  this->pair_(this->shutter_);
+  this->shutter_.level = this->shutter_.target = 0;
+  this->use_all_commands_(0.9f);
+  this->move_(0.3f);
+  this->run_(2000);
+  for (const uint8_t flags : {0x9F, 0xAF}) {
+    this->shutter_.report({0x02, 0x80, 0x15, 3, 179, 0x5A, flags, 4, 180, 0, 0x93}, 0x85);
+    this->run_(500);
+  }
+  EXPECT_TRUE(this->device_->has_waiting_command());
+  this->run_(60000);
+  EXPECT_FLOAT_EQ(this->shutter_.level, 60);
+}
+
+// The hub then does not know which command the shutter carries out
+TEST_F(CoverTest, TheEndOfAMoveIsNotByHand) {
+  this->pair_(this->shutter_);
+  for (const int gap : {20, 60, 100}) {  // The next one is there before or after the answer
+    this->use_all_commands_(0, gap);
+    this->move_(1);
+    this->run_(60000);
+    EXPECT_FLOAT_EQ(this->shutter_.level, 200) << gap;
+  }
+}
+
+TEST_F(CoverTest, TheEndOfAMoveIsNotByHandAlthoughTheNextOneWasLost) {
+  this->pair_(this->shutter_);
+  this->radio_.is_polite = true;
+  this->wait_for_free_commands_();
+  for (int i = 0; i < 8; i++) {
+    this->move_(i % 2 == 0 ? 1 : 0.98f);
+    this->run_(500);
+  }
+  this->move_(0.1f);
+  this->run_(2000);  // Else it would repeat its report until the hub gets it, and a new contact allows a command
+  this->radio_.loss = 1;
+  this->move_(1);
+  this->run_(6000);
+  this->radio_.loss = 0;
+  this->move_(0);
+  this->run_(1000);
+  ASSERT_EQ(this->shutter_.direction, 0xA0);
+  ASSERT_EQ(this->shutter_.target, 20);  // The last move waits
+  this->run_(60000);
+  EXPECT_FLOAT_EQ(this->shutter_.level, 0);
 }
 
 TEST_F(CoverTest, SendsAnIgnoredCalibrationAgain) {
@@ -888,6 +1151,8 @@ TEST_F(RunningTimeTest, IsReadWhenFramesAreLost) {
         this->run_(pause);
         (from_shutter ? this->radio_.lose_from_device : this->radio_.lose_from_access_point) = lost;
         this->run_(20000);
+        // What is left would hit the next round, which has to start without losses
+        this->radio_.lose_from_device = this->radio_.lose_from_access_point = 0;
         ASSERT_EQ(times.back(), 17.58f) << from_shutter << lost << " " << pause;
         ASSERT_EQ(times_up.back(), 18.26f) << from_shutter << lost << " " << pause;
       }
@@ -1250,12 +1515,11 @@ class CoverAndLampTest : public CoverTest {
     this->third_device_ = std::make_unique<Device>(DEVICE_3, 354, 3);
     this->hub_->register_device(this->third_device_.get());
     this->radio_.devices.push_back(&this->shutter_3_);
-    this->hub_->pair(77, "XX01SG3014F711A000000000000003DLK0123456789ABCDEF0123456789ABCDEF");
+    this->hub_->pair(2, "XX01SG3014F711A000000000000003DLK0123456789ABCDEF0123456789ABCDEF");
     this->shutter_3_.next_request = millis() + 1;
     this->run_(15000);
     ASSERT_TRUE(this->shutter_3_.paired);
   }
-  static constexpr uint32_t DEVICE_3 = ACCESS_POINT + 77;
   FakeSwitch lamp_{this->radio_};
   FakeShutter shutter_3_{this->radio_};
   std::unique_ptr<Device> lamp_device_;
@@ -1433,6 +1697,20 @@ TEST_F(CoverAndLampTest, StopsAllTheTimeDoNotKeepTheCommandOfADeviceThatDoesNotA
   EXPECT_EQ(this->lamp_.commands, commands);
 }
 
+// Another automation got stuck as well, and each new command would get all attempts
+TEST_F(CoverAndLampTest, StopsAllTheTimeDoNotLiftTheLimitOfADeviceThatDoesNotAnswer) {
+  this->pair_second_(this->lamp_);
+  this->lamp_.commands = 0;
+  this->lamp_.only_acknowledges = true;
+  for (int i = 0; i < 6000; i++) {  // For 10 minutes
+    if (i % 10 == 0)
+      this->lamp_device_->send_command({COMMAND_SET_LEVEL, 4, i % 20 == 0 ? LEVEL_ON : uint8_t{0}});
+    this->stop_();
+    this->run_(100);
+  }
+  EXPECT_LE(this->lamp_.commands, 30);  // 10, and one every 30 s
+}
+
 // It is given up through the interrupted frames, and the hub asks for its status as soon as it hears it again
 TEST_F(CoverAndLampTest, ALampThatIsGivenUpThroughStopsIsFoundWhenItIsBack) {
   this->pair_second_(this->lamp_);
@@ -1510,6 +1788,34 @@ TEST_P(CoverLossTest, WorksWhenOneFrameInTenIsLost) {
 }
 
 INSTANTIATE_TEST_SUITE_P(Seeds, CoverLossTest, ::testing::Range(1u, 11u));
+
+// The hub then goes on with the lamp later
+TEST_F(CoverAndLampTest, ADroppedCommandDoesNotBringBackTheOneBeforeWhileTheHubIsBusy) {
+  this->pair_second_(this->lamp_);
+  this->radio_.is_polite = true;
+  for (const int after : {200, 500, 1000, 1500, 2000}) {
+    SCOPED_TRACE(after);
+    this->shutter_.only_acknowledges = false;
+    this->wait_for_free_commands_();
+    for (int i = 0; i < 9; i++) {
+      this->relay_->control(i % 2 != 0);
+      this->run_(500);
+    }
+    this->relay_->control(true);
+    this->run_(15);
+    this->relay_->control(false);  // Waits
+    this->shutter_.only_acknowledges = true;
+    this->device_->request_status();  // The shutter does not answer
+    this->run_until_([this] { return this->lamp_.relay; });
+    this->run_(after);
+    this->lamp_.switch_by_hand(false);
+    this->run_(5000);
+    ASSERT_FALSE(this->lamp_device_->has_waiting_command());
+    this->lamp_device_->request_status();
+    this->run_(40000);
+    EXPECT_FALSE(this->lamp_.relay);
+  }
+}
 
 }  // namespace esphome::homematicip::testing
 #endif  // USE_HOST

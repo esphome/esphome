@@ -25,12 +25,14 @@ void HomematicIPLight::write_state(light::LightState *state) {
 
 bool HomematicIPLight::on_status(const Status &status) {
   const auto state = find_relay_state(this->device_, status);
+  const bool is_dropped = is_switched_by_hand(status, this->relay_state_, state) &&
+                          this->device_->drop_limited_command() && status.is_waiting;
   if (state.has_value())
-    this->relay_state_ = *state != 0;
+    this->relay_state_ = *state;
   const bool is_ignored = is_command_ignored(status, state);
-  if (status.command.empty() || (status.is_answer && !is_ignored)) {
+  if (status.command.empty() || is_dropped || (status.is_answer && !is_ignored)) {
     light::LightColorValues values = this->state_->remote_values;
-    values.set_state(this->relay_state_);
+    values.set_state(this->relay_state_ != 0);
     this->state_->set_external_state(values);  // Does nothing during a flash or before a new command
   }
   return is_ignored;

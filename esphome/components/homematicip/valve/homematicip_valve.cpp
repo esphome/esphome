@@ -11,7 +11,8 @@ static constexpr uint8_t VALUE_TYPE_LEVEL = 2;
 static constexpr uint8_t LEVEL_OPEN = LEVEL_ON;
 static constexpr uint8_t LEVEL_UNKNOWN = 0xFF;  // Until the device has measured how far it can move the valve
 // A controller may set the same position all the time, so it is sent again only after a pause. A lost one can follow
-// sooner, but only once while the device is out of reach. Together they are shorter than any close_after.
+// sooner, but only once while the device is out of reach. Together they are shorter than any close_after, also if the
+// position has to wait for those of other valves.
 static constexpr uint32_t REPEAT_MS = 4 * 60 * 1000;
 static constexpr uint32_t RETRY_MS = 60 * 1000;
 

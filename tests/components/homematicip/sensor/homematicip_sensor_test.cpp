@@ -90,7 +90,7 @@ class MeterTest : public AccessPointTest {
   }
   void lose_contact_() {
     this->radio_.loss = 1;
-    this->device_->send_command({2, 4, 200});
+    this->device_->send_next_step({2, 4, 200});  // Unlike a command, it is not limited
     this->run_(10000);
     this->radio_.loss = 0;
   }
@@ -193,7 +193,7 @@ TEST_F(MeterTest, AsksForTheMeterAfterAnIgnoredCommand) {
 TEST_F(MeterTest, AsksForAllChannelsWhenThereIsAirtimeAgain) {
   this->pair_(this->meter_);
   do {
-    this->device_->send_command({2, 4, 200});
+    this->device_->send_next_step({2, 4, 200});  // Unlike a command, it is not limited
     this->run_(250);
   } while (this->radio_.now - this->radio_.sent_at.back() < 1000);
   this->meter_.asked.clear();
@@ -253,6 +253,32 @@ TEST_F(MeterTest, NoticesThatASilentDeviceIsGone) {
   delay(10 * 60 * 1000);
   this->run_(10000);
   EXPECT_TRUE(std::isnan(signal));
+}
+
+// Although an automation that got stuck replaces each command before it is given up
+TEST_F(MeterTest, NoticesThatADeviceIsGoneWithCommandsAllTheTime) {
+  this->pair_(this->meter_);
+  this->radio_.loss = 1;
+  for (uint8_t i = 0; i < 100; i++) {
+    this->device_->send_command({2, 4, static_cast<uint8_t>(i % 2 * 200)});
+    this->run_(100);
+  }
+  EXPECT_TRUE(std::isnan(signal));
+}
+
+// One failed try is not enough for that
+TEST_F(MeterTest, StaysConnectedWhileACommandHasToWait) {
+  this->pair_(this->meter_);
+  for (uint8_t i = 0; i < 12; i++) {
+    this->device_->send_command({2, 4, static_cast<uint8_t>(i % 2 * 200)});
+    this->run_(500);
+  }
+  this->radio_.lose_from_access_point = 4;
+  this->device_->request_status();
+  this->run_until_([this] { return this->radio_.lose_from_access_point == 0; });
+  this->run_(300);
+  EXPECT_FALSE(std::isnan(signal));
+  EXPECT_TRUE(connected);
 }
 
 TEST_F(MeterTest, KeepsTheSignalOfASilentDeviceThatReplies) {

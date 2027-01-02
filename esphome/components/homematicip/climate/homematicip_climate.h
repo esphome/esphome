@@ -38,8 +38,9 @@ class HomematicIPClimate final : public climate::Climate, public Component {
 
   climate::ClimateTraits traits() override;
   void control(const climate::ClimateCall &call) override;
-  bool send_next_(const Setting &setting, const Command &last, bool is_off);
+  bool send_next_(const Setting &setting, const Status &status, bool is_off);
   void save_();
+  void update_can_drop_();
   void check_later_();
 
   Device *const device_;
@@ -54,6 +55,8 @@ class HomematicIPClimate final : public climate::Climate, public Component {
   uint32_t check_delay_ms_{MIN_CHECK_DELAY_MS};
   optional<bool> is_cooling_;  // Empty if that is not certain
   bool is_changing_{false};    // Between heating and cooling. If it is off then, nobody wanted that.
+  /// Whether someone who uses the thermostat can replace the command that waits. Not if a part of a change was sent.
+  bool can_drop_{false};
 };
 
 }  // namespace esphome::homematicip

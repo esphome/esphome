@@ -320,6 +320,12 @@ _SHUTTER = "needs a shutter, but '{}' is a {}"
             MODEL,
             f"needs a '{PLUG}', but the device is a '{MODEL}'",
         ),
+        (
+            switch,
+            {"type": "range_extender"},
+            MODEL,
+            f"needs a '{PLUG}', but the device is a '{MODEL}'",
+        ),
         (light, {}, THERMOSTAT, _RELAY.format(THERMOSTAT, "thermostat")),
         (
             switch,
@@ -376,6 +382,7 @@ def test_every_device_has_a_signal_and_a_relay_also_a_meter(
     [
         (switch, {"type": "relay"}, PLUG),
         (switch, {"type": "turn_on_after_power_failure"}, PLUG),
+        (switch, {"type": "range_extender"}, PLUG),
         (light, {}, PLUG),
         (event, {"channel": 2}, MODEL),
         (event, {"channel": 2}, SHUTTER_MODEL),
@@ -653,7 +660,7 @@ def test_the_settings_reach_the_thermostat(test_main: str) -> None:
     assert "USE_HOMEMATICIP_SETTINGS" in {define.name for define in CORE.defines}
     # Two of them would overwrite each other in the flash. The thermostat gets them in this order.
     created = re.findall(r"new\((\w+)\) homematicip::Setting\(", test_main)
-    assert len(created) == len(set(created)) == 8
+    assert len(created) == len(set(created)) == 9
     assert [name for name in created if "thermostat" in name][:2] == [heating, valve]
 
 
@@ -713,6 +720,19 @@ def test_unpairing_is_compiled_in_with_the_action(test_main: str) -> None:
 def test_a_number_entry_needs_a_number() -> None:
     with pytest.raises(cv.Invalid, match="at least one of"):
         number.CONFIG_SCHEMA({"homematicip_device_id": "device"})
+
+
+def test_a_plug_that_extends_the_range_becomes_a_router(test_main: str) -> None:
+    """The hub uses it when the plug confirms the setting, not when someone changes the switch."""
+    assert "USE_HOMEMATICIP_ROUTER" in {define.name for define in CORE.defines}
+    setting = "homematicip_plug_range_extender_setting"
+    expected = (
+        f"new({setting}) homematicip::Setting(homematicip_plug, 0, 10, 1, 1);",
+        f"{setting}->set(state);",
+        "switch__applyswitch_id_3->publish_state((esphome__arg_value != 0));",
+        "homematicip_plug->set_can_route((esphome__arg_value != 0));",
+    )
+    assert [code for code in expected if code not in test_main] == []
 
 
 def test_a_custom_device_is_asked_for_channel_0(test_main: str) -> None:

@@ -121,7 +121,7 @@ class ValveTest : public AccessPointTest {
     this->lost_ = 0;
     for (int i = 0; this->lost_ == 0; i++) {
       ASSERT_LT(i, 3000);
-      this->move_(7, i % 2 == 0 ? 1 : 0.5f);
+      this->device_->send_next_step({COMMAND_SET_LEVEL, 8, uint8_t(i % 2 == 0 ? 200 : 100)});  // Not limited
       this->run_(500);
     }
   }
@@ -173,7 +173,7 @@ TEST_F(ValveTest, TheLastPositionOfEachValveCounts) {
       this->move_(index, wanted[index] / 200.0f);
       this->run_(this->radio_.random() % 300);
     }
-    this->run_(15000);
+    this->run_(70000);  // The last ones may have to wait
     ASSERT_EQ(this->actuator_.levels, wanted) << i;
     ASSERT_EQ(this->shown_(), wanted) << i;
     ASSERT_EQ(this->lost_, 0) << i;
@@ -324,6 +324,33 @@ TEST_F(ValveTest, ALateReplyWithTheLevelIsNotFollowedByTheSameOne) {
   EXPECT_EQ(this->actuator_.received.size(), moves);
 }
 
+// The next one may just be about to be sent
+TEST_F(ValveTest, ALateConfirmationDoesNotCountForAnotherPosition) {
+  this->shutter_ = std::make_unique<Device>(DEVICE_2, 0, 3);
+  this->hub_->register_device(this->shutter_.get());
+  this->pair_();
+  Levels wanted{};
+  for (uint32_t pause = 30; pause < 200; pause += 5) {
+    for (uint32_t next = 0; next < 200; next += 20) {
+      wanted[1] ^= 100;
+      this->move_(1, wanted[1] / 200.0f);
+      this->run_(pause);
+      this->shutter_->send_command({COMMAND_STOP, 4});
+      this->run_(next);
+      wanted[2] ^= 100;
+      this->actuator_.change(2, wanted[2]);  // The hub answers this before it sends a position
+      wanted[0] ^= 100;
+      this->move_(0, wanted[0] / 200.0f);
+      this->run_(20000);  // The actuator may hold back everything for 13 s, and then the hub gives up
+      delay(2 * MINUTE);
+      if (this->lost_ == 0)
+        ASSERT_EQ(this->actuator_.levels, wanted) << pause << " " << next;
+      wanted = this->actuator_.levels;
+      this->lost_ = 0;
+    }
+  }
+}
+
 // So that it can be sent again after a minute. The other one is set before or after the first one is on its way.
 class ValveRefusalTest : public ValveTest, public ::testing::WithParamInterface<int> {};
 
@@ -381,7 +408,7 @@ TEST_F(ValveTest, EachOfTheWaitingPositionsGetsAllAttempts) {
     this->run_(100);  // Its answer has arrived, so the next command is lost
     this->radio_.lose_from_access_point = 4;
   }
-  this->run_(10000);
+  this->run_(100000);
   EXPECT_EQ(this->actuator_.levels, (Levels{200, 200, 200, 200, 200, 200, 200, 200}));
   EXPECT_EQ(this->lost_, 0);
 }
@@ -466,6 +493,7 @@ TEST_F(ValveTest, APositionWithoutAirtimeIsNotSentLaterEither) {
   ASSERT_NO_FATAL_FAILURE(this->use_up_airtime_());
   this->actuator_.received.clear();
   this->move_(0, 1);
+  this->move_(1, 1);
   this->run_(1000);
   EXPECT_EQ(this->lost_, 2);
   for (int i = 0; i < 90; i++)
@@ -474,6 +502,61 @@ TEST_F(ValveTest, APositionWithoutAirtimeIsNotSentLaterEither) {
   this->move_(0, 1);
   this->run_(3000);
   EXPECT_EQ(this->actuator_.received, (std::vector<Bytes>{{2, 1, 200}}));
+}
+
+// A status that cannot be sent must not end it silently
+TEST_F(ValveTest, APositionThatHasToWaitIsNotForgottenWithoutAirtime) {
+  this->pair_();
+  ASSERT_NO_FATAL_FAILURE(this->use_up_airtime_());
+  for (int i = 0; i < 12; i++) {
+    this->move_(7, i % 2 == 0 ? 1 : 0.5f);
+    this->run_(100);
+  }
+  this->lost_ = 0;
+  this->move_(0, 1);
+  this->device_->request_status();
+  this->run_(1000);
+  for (int i = 0; i < 90; i++)
+    this->wait_(MINUTE);
+  EXPECT_TRUE(this->actuator_.levels[0] == 200 || this->lost_ != 0);
+}
+
+// They wait for each other, or each would need an answer with all values
+TEST_F(ValveTest, ManyPositionsShareTheAnswers) {
+  this->pair_();
+  for (int i = 0; i < 480; i++) {  // For 40 minutes
+    this->move_(i % 8, i / 8 % 2 == 0 ? 1 : 0.5f);
+    this->run_(5000);
+  }
+  EXPECT_GE(this->actuator_.commands, 100);
+  EXPECT_LE(this->actuator_.requests * 4, this->actuator_.commands);
+}
+
+// By an automation that got stuck
+TEST_F(ValveTest, AValveThatIsSetAllTheTimeLeavesAirtimeAndCommandsForTheOthers) {
+  this->pair_();
+  uint32_t longest = 0;
+  for (int i = 0; i < 60; i++) {
+    const uint8_t valve = 1 + i % 7;
+    const uint8_t level = i % 2 == 0 ? 200 : 100;
+    this->move_(valve, level / 200.0f);
+    uint32_t time = 0;
+    for (; time < 10 * MINUTE && this->actuator_.levels[valve] != level; time += 100) {
+      this->move_(0, (time / 100 % 200) / 200.0f);
+      this->run_(100);
+    }
+    longest = std::max(longest, time);
+  }
+  EXPECT_LE(longest, 140000u);  // All eight were sent together before
+  const int commands = this->actuator_.commands;
+  for (int i = 0; i < 6000; i++) {
+    this->move_(0, (i % 200) / 200.0f);
+    this->run_(100);
+  }
+  EXPECT_LE(this->actuator_.commands - commands, 21);
+  EXPECT_EQ(this->lost_, 0);
+  this->run_(35000);
+  EXPECT_EQ(this->actuator_.levels[0], 199);
 }
 
 // Something else can be sent when there is not enough airtime for a status, so a position is as urgent as a command
@@ -663,6 +746,18 @@ TEST_F(ClosingValveTest, ClosesWhenNoPositionComes) {
   EXPECT_EQ(this->actuator_.levels, Levels{100});
   this->run_(2 * MINUTE);
   EXPECT_EQ(this->actuator_.levels, Levels{});
+}
+
+// Their controllers move them every 3 minutes, and need the commands for that
+TEST_F(ClosingValveTest, AllValvesStayOpenAfterAnOutage) {
+  this->pair_();
+  for (int i = 0; i < 6 * 60 * 6; i++) {
+    for (uint8_t valve = 0; valve < 8; valve++)
+      this->move_(valve, i / 18 % 2 == 0 ? 0.5f : 1);
+    this->radio_.loss = i % 360 >= 354 ? 1 : 0;  // The last minute of each hour
+    this->run_(10000);
+  }
+  EXPECT_EQ(this->actuator_.closed, 0);
 }
 
 // A closed valve must not do anything after a time

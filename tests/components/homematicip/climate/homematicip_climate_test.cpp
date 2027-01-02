@@ -81,6 +81,17 @@ class ClimateTest : public AccessPointTest {
   void set_(climate::ClimateMode mode, float target) {
     this->climate_->make_call().set_mode(mode).set_target_temperature(target).perform();
   }
+  /// Afterwards, each further command has to wait. It is then set to this target or one degree more.
+  void use_all_commands_(int count = 10, climate::ClimateMode mode = climate::CLIMATE_MODE_HEAT, float target = 20.0f) {
+    this->set_(mode, target);
+    // After lost answers, it can have to wait as well. It would then be sent later and count as one of the next ones.
+    this->run_until_([this] { return !this->device_->has_waiting_command(); }, 5 * CommandLimit::COST_MS);
+    this->wait_for_free_commands_();
+    for (int i = 0; i < count; i++) {
+      this->set_(target + (i + 1) % 2);
+      this->run_(500);
+    }
+  }
   /// Always cools to 25 degrees or more, or heats to 20 or less.
   void set_any_(uint32_t random) {
     const bool cools = random % 2 == 0;
@@ -400,6 +411,321 @@ TEST_F(ClimateTest, TheLastOfManySettingsCounts) {
   EXPECT_GT(checked, 100);
 }
 
+// Its three commands only count as one
+TEST_F(ClimateTest, AChangeOfTheModeIsNotLimitedHalfway) {
+  this->pair_(this->thermostat_);
+  for (int i = 0; i < 9; i++) {
+    this->set_(20.0f + i % 2);
+    this->run_(500);
+  }
+  EXPECT_EQ(this->thermostat_.commands, 9);
+  this->set_(climate::CLIMATE_MODE_COOL, 26.0f);
+  this->run_(1000);
+  EXPECT_EQ(this->thermostat_.commands, 12);
+  EXPECT_TRUE(this->thermostat_.is_cooling);
+  EXPECT_EQ(this->thermostat_.mode, 0x40);
+  EXPECT_EQ(this->thermostat_.target, 52);
+  // The next one has to wait. Neither a report nor a failed question ends that.
+  this->set_(climate::CLIMATE_MODE_HEAT, 21.0f);
+  this->run_(1000);
+  EXPECT_EQ(this->thermostat_.commands, 12);
+  this->thermostat_.report(this->thermostat_.status());
+  this->run_(1000);
+  this->thermostat_.only_acknowledges = true;
+  this->device_->request_status();
+  this->run_(10000);
+  this->thermostat_.only_acknowledges = false;
+  this->run_(30000);
+  EXPECT_EQ(this->thermostat_.commands, 15);
+  EXPECT_FALSE(this->thermostat_.is_cooling);
+  EXPECT_EQ(this->thermostat_.target, 42);
+  EXPECT_EQ(this->climate_->mode, climate::CLIMATE_MODE_HEAT);
+}
+
+TEST_F(ClimateTest, ATargetThatWaitsDoesNotUndoWhatSomeoneDidByHand) {
+  this->pair_(this->thermostat_);
+  for (const bool by_hand : {true, false}) {
+    this->use_all_commands_();
+    this->thermostat_.received.clear();
+    this->set_(24.0f);
+    this->run_(500);
+    if (by_hand)
+      this->thermostat_.target = 36;
+    this->thermostat_.report(this->thermostat_.status());
+    this->run_(60000);
+    EXPECT_EQ(this->thermostat_.received.size(), by_hand ? 0u : 1u);
+    EXPECT_EQ(this->thermostat_.target, by_hand ? 36 : 48);
+    EXPECT_FLOAT_EQ(this->climate_->target_temperature, by_hand ? 18 : 24);
+  }
+}
+
+// What it reports meanwhile must not get around the limit
+TEST_F(ClimateTest, AReportDoesNotSendACommandThatWaits) {
+  this->pair_(this->thermostat_);
+  this->use_all_commands_();
+  this->thermostat_.received.clear();
+  this->set_(22.0f);
+  this->run_(500);
+  this->thermostat_.is_cooling = true;
+  this->thermostat_.mode = 0;  // It follows its own program, so nobody set this
+  this->thermostat_.report(this->thermostat_.status());
+  this->run_(3000);
+  EXPECT_TRUE(this->thermostat_.received.empty());
+  this->run_(40000);
+  EXPECT_FALSE(this->thermostat_.is_cooling);
+  EXPECT_EQ(this->thermostat_.mode, 0x40);
+  EXPECT_EQ(this->thermostat_.target, 44);
+}
+
+TEST_F(ClimateTest, ATargetThatWaitedIsGoneWhenSomeoneTurnsItOff) {
+  this->pair_(this->thermostat_);
+  this->use_all_commands_();
+  this->set_(24.0f);
+  this->run_(500);
+  this->thermostat_.mode = 0xC0;
+  this->thermostat_.report(this->thermostat_.status());
+  this->run_(60000);
+  EXPECT_EQ(this->climate_->mode, climate::CLIMATE_MODE_OFF);
+  this->set_(climate::CLIMATE_MODE_HEAT);
+  this->run_(40000);
+  EXPECT_EQ(this->thermostat_.target, 40);
+}
+
+TEST_F(ClimateTest, AModeThatWaitsDoesNotUndoWhatSomeoneDidByHand) {
+  this->pair_(this->thermostat_);
+  for (const int modes : {1, 2}) {
+    for (const bool is_off : {false, true}) {
+      this->use_all_commands_();
+      this->thermostat_.received.clear();
+      for (int i = 0; i < modes; i++) {
+        this->set_(climate::CLIMATE_MODE_COOL, 26.0f + i);
+        this->run_(500);
+      }
+      const uint8_t mode = is_off ? 0xC0 : 0x40;
+      this->thermostat_.mode = mode;
+      this->thermostat_.target = is_off ? 0 : 36;
+      for (int i = 0; i < 2; i++) {  // Nothing of the change is left at the next one
+        this->thermostat_.report(this->thermostat_.status());
+        this->run_(60000);
+      }
+      EXPECT_TRUE(this->thermostat_.received.empty());
+      EXPECT_EQ(this->thermostat_.mode, mode);
+      EXPECT_FALSE(this->thermostat_.is_cooling);
+      EXPECT_EQ(this->climate_->mode, is_off ? climate::CLIMATE_MODE_OFF : climate::CLIMATE_MODE_HEAT);
+    }
+  }
+}
+
+// The first command may have arrived, so it is not off by hand
+TEST_F(ClimateTest, AChangeThatHasBegunGoesOnAfterNewerOnesHadToWait) {
+  this->pair_(this->thermostat_);
+  for (const int newer : {1, 2}) {
+    for (const uint32_t wait : {0, 100, 200, 400, 2000}) {  // Until it reports that it is off
+      SCOPED_TRACE(::testing::Message() << newer << " after " << wait);
+      this->use_all_commands_(9);
+      this->thermostat_.received.clear();
+      this->set_(climate::CLIMATE_MODE_COOL, 26.0f);
+      this->run_until_([this] { return !this->thermostat_.received.empty(); });
+      this->radio_.lose_from_device = 1;  // The answer
+      for (int i = 1; i <= newer; i++)
+        this->set_(climate::CLIMATE_MODE_COOL, 26.0f + i);
+      this->run_(wait);
+      ASSERT_EQ(this->thermostat_.mode, 0xC0);
+      this->thermostat_.report(this->thermostat_.status());
+      this->run_(60000);
+      EXPECT_TRUE(this->thermostat_.is_cooling);
+      EXPECT_EQ(this->thermostat_.mode, 0x40);
+      EXPECT_EQ(this->thermostat_.target, 52 + 2 * newer);
+    }
+  }
+}
+
+// As from an automation that turns it off first. A report can then show this command while the change waits.
+TEST_F(ClimateTest, ACommandBeforeAChangeIsNotByHand) {
+  this->pair_(this->thermostat_);
+  for (const bool is_off : {false, true}) {
+    for (const int lost : {0, 1, 3}) {  // Answers
+      for (const uint32_t gap : {0, 20, 40, 60, 80, 100, 300}) {
+        for (const uint32_t wait : {0, 500, 3000}) {
+          SCOPED_TRACE(::testing::Message() << is_off << " lost " << lost << " after " << gap << " and " << wait);
+          this->use_all_commands_(9);
+          if (is_off) {
+            this->set_(climate::CLIMATE_MODE_OFF);
+          } else {
+            this->set_(23.0f);
+          }
+          this->radio_.lose_from_device = lost;
+          this->run_(gap);
+          this->set_(climate::CLIMATE_MODE_COOL, 26.0f);
+          this->run_(wait);
+          this->thermostat_.report(this->thermostat_.status());  // Such as for another temperature
+          this->run_(60000);
+          EXPECT_TRUE(this->thermostat_.is_cooling);
+          EXPECT_EQ(this->thermostat_.mode, 0x40);
+          EXPECT_EQ(this->thermostat_.target, 52);
+        }
+      }
+    }
+  }
+}
+
+TEST_F(ClimateTest, ATargetBeforeATargetIsNotByHand) {
+  this->pair_(this->thermostat_);
+  for (const int lost : {0, 1, 3}) {  // Answers
+    for (const uint32_t gap : {0, 20, 40, 60, 80, 100, 300}) {
+      for (const uint32_t wait : {0, 500, 3000}) {
+        SCOPED_TRACE(::testing::Message() << "lost " << lost << " after " << gap << " and " << wait);
+        this->use_all_commands_(9);
+        this->set_(23.0f);
+        this->radio_.lose_from_device = lost;
+        this->run_(gap);
+        this->set_(24.0f);
+        this->run_(wait);
+        this->thermostat_.report(this->thermostat_.status());
+        this->run_(60000);
+        EXPECT_EQ(this->thermostat_.target, 48);
+      }
+    }
+  }
+}
+
+// The second setting came before the first one was confirmed
+TEST_F(ClimateTest, ASettingThatWaitsAfterAQuickOneDoesNotUndoWhatSomeoneDidByHand) {
+  this->pair_(this->thermostat_);
+  for (const bool cools : {false, true}) {
+    for (const uint32_t gap : {5, 20, 40, 60, 80, 100, 300}) {
+      SCOPED_TRACE(::testing::Message() << cools << " after " << gap);
+      this->use_all_commands_(9);
+      this->set_(23.0f);
+      this->run_(gap);
+      this->set_(cools ? climate::CLIMATE_MODE_COOL : climate::CLIMATE_MODE_HEAT, 26.0f);
+      this->run_(5000);
+      EXPECT_EQ(this->thermostat_.target, 46);
+      this->thermostat_.target = 36;
+      this->thermostat_.report(this->thermostat_.status());
+      this->run_(60000);
+      EXPECT_EQ(this->thermostat_.target, 36);
+      EXPECT_FALSE(this->thermostat_.is_cooling);
+    }
+  }
+}
+
+// It followed its own program after a power failure
+TEST_F(ClimateTest, ASettingThatTheHubWantsToRestoreDoesNotUndoWhatSomeoneDidByHand) {
+  this->pair_(this->thermostat_);
+  for (const bool cools : {false, true}) {
+    SCOPED_TRACE(cools);
+    this->use_all_commands_(10, cools ? climate::CLIMATE_MODE_COOL : climate::CLIMATE_MODE_HEAT, cools ? 26.0f : 20.0f);
+    this->thermostat_.lose_setting();
+    this->thermostat_.report(this->thermostat_.status());
+    this->run_(3000);
+    this->thermostat_.mode = 0x40;
+    this->thermostat_.target = 36;
+    this->thermostat_.report(this->thermostat_.status());
+    this->run_(90000);
+    EXPECT_EQ(this->thermostat_.target, 36);
+    EXPECT_FALSE(this->thermostat_.is_cooling);
+  }
+}
+
+// The hub sets it again when it follows its own program. A report can show that while a newer setting waits.
+TEST_F(ClimateTest, ASettingThatTheHubRestoredIsNotByHand) {
+  this->pair_(this->thermostat_);
+  for (const bool cools : {true, false}) {
+    for (const int lost : {0, 1, 3}) {  // Answers
+      for (const uint32_t gap : {1, 20, 60, 100, 300}) {
+        SCOPED_TRACE(::testing::Message() << cools << " lost " << lost << " after " << gap);
+        this->use_all_commands_(9);
+        this->thermostat_.received.clear();
+        this->thermostat_.lose_setting();
+        this->thermostat_.report(this->thermostat_.status());
+        this->run_until_([this] { return !this->thermostat_.received.empty(); });
+        this->radio_.lose_from_device = lost;
+        this->run_(gap);
+        this->set_(cools ? climate::CLIMATE_MODE_COOL : climate::CLIMATE_MODE_HEAT, cools ? 26.0f : 25.0f);
+        this->run_(300);
+        this->radio_.lose_from_device = 0;
+        this->thermostat_.report(this->thermostat_.status());
+        this->run_(90000);
+        EXPECT_EQ(this->thermostat_.is_cooling, cools);
+        EXPECT_EQ(this->thermostat_.target, cools ? 52 : 50);
+      }
+    }
+  }
+}
+
+// The hub gave up, but the target arrived
+TEST_F(ClimateTest, ATargetWhoseAnswersWereLostIsNotByHand) {
+  this->pair_(this->thermostat_);
+  for (const bool cools : {true, false}) {
+    for (const uint32_t outage : {6000, 12000, 20000}) {
+      SCOPED_TRACE(::testing::Message() << cools << " after " << outage);
+      this->use_all_commands_(9);
+      this->thermostat_.received.clear();
+      this->set_(23.0f);
+      this->run_until_([this] { return !this->thermostat_.received.empty(); });
+      this->radio_.loss = 1;
+      this->run_(outage);
+      this->set_(cools ? climate::CLIMATE_MODE_COOL : climate::CLIMATE_MODE_HEAT, cools ? 26.0f : 25.0f);
+      this->run_(100);
+      this->radio_.loss = 0;
+      this->thermostat_.report(this->thermostat_.status());
+      this->run_(120000);
+      EXPECT_EQ(this->thermostat_.is_cooling, cools);
+      EXPECT_EQ(this->thermostat_.target, cools ? 52 : 50);
+    }
+  }
+}
+
+// It is off halfway then, and the command to go back may have to wait
+TEST_F(ClimateTest, DoesNotHeatToTheTargetForCoolingIfSomeoneTurnsItOnAfterAFailedChange) {
+  this->pair_(this->thermostat_);
+  for (const bool refuses : {false, true}) {
+    SCOPED_TRACE(refuses);
+    this->set_(climate::CLIMATE_MODE_COOL, 28.0f);
+    this->use_all_commands_(10, climate::CLIMATE_MODE_COOL, 27.0f);
+    this->run_(30000);  // One is free again
+    this->thermostat_.received.clear();
+    this->set_(climate::CLIMATE_MODE_HEAT, 20.0f);
+    this->run_until_([this] { return this->thermostat_.received.size() == 2; }, 60000);
+    this->thermostat_.refuses = refuses;
+    this->thermostat_.ignored = refuses ? 0 : 100;
+    this->run_(4000);
+    this->thermostat_.refuses = false;
+    this->thermostat_.ignored = 0;
+    ASSERT_EQ(this->thermostat_.mode, 0xC0);
+    this->thermostat_.report(this->thermostat_.status());  // So the hub wants to go back
+    this->run_(1000);
+    ASSERT_EQ(this->thermostat_.mode, 0xC0);
+    this->thermostat_.mode = 0x40;
+    this->thermostat_.report(this->thermostat_.status());
+    this->run_(2 * 60 * 1000);
+    EXPECT_TRUE(this->is_right_());
+  }
+}
+
+// The thermostat missed the answer to its report, and sends it again after a newer command
+TEST_F(ClimateTest, AnOldReportIsNotByHand) {
+  this->pair_(this->thermostat_);
+  Bytes old{0x85, 77};
+  const Bytes status = this->thermostat_.status();
+  old.insert(old.end(), status.begin(), status.end());
+  old[11] = 0x40 | 40;
+  this->set_(20.0f);
+  this->run_(500);
+  this->thermostat_.send(Content::CONTENT_APPLICATION, old, 0);
+  this->run_(500);
+  for (int i = 0; i < 9; i++) {
+    this->set_(20.5f + i % 2);
+    this->run_(500);
+  }
+  this->set_(24.0f);
+  this->run_(500);
+  this->thermostat_.send(Content::CONTENT_APPLICATION, old, 0);
+  this->run_(60000);
+  EXPECT_EQ(this->thermostat_.target, 48);
+}
+
 // A new mode and its target are two commands. With only the first, it would heat to the target for cooling.
 TEST_F(ClimateTest, NeverHeatsToTheTargetForCoolingIfAnAnswerIsLost) {
   this->pair_(this->thermostat_);
@@ -449,6 +775,7 @@ TEST_F(ClimateTest, NeverHeatsToATargetForCoolingThatWasJustSet) {
     this->run_(gap);
     this->return_after_an_outage_();
     EXPECT_TRUE(this->thermostat_.is_cooling || this->thermostat_.target == 40) << gap;
+    delay(7 * 60 * 1000);  // Until no command has to wait
   }
 }
 

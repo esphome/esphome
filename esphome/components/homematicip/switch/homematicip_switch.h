@@ -12,8 +12,12 @@ class HomematicIPSwitch final : public switch_::Switch {
 
   bool on_status(const Status &status) {
     const auto state = find_relay_state(this->device_, status);
-    if (state.has_value())
+    if (is_switched_by_hand(status, this->relay_state_, state))
+      this->device_->drop_limited_command();  // Before an automation can send a new one
+    if (state.has_value()) {
+      this->relay_state_ = *state;
       this->publish_state(*state != 0);
+    }
     return is_command_ignored(status, state);
   }
 
@@ -21,6 +25,7 @@ class HomematicIPSwitch final : public switch_::Switch {
   void write_state(bool state) override { set_relay(this->device_, state); }
 
   Device *const device_;
+  uint8_t relay_state_{0};  // As last reported
 };
 
 }  // namespace esphome::homematicip

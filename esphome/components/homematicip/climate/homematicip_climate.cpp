@@ -81,10 +81,17 @@ void HomematicIPClimate::control(const climate::ClimateCall &call) {
   if (target.has_value())
     setting.target = lroundf(clamp(*target, MIN_TARGET, MAX_TARGET) * 2);
   setting.mode = mode.value_or(setting.mode);
+  this->update_can_drop_();
   this->setting_ = setting;
   this->lost_ = NO_SETTING;
   this->send_next_(setting, {}, false);  // Someone may have turned it on meanwhile
   this->save_();
+}
+
+// Before the next command, unless it only replaces one that waits
+void HomematicIPClimate::update_can_drop_() {
+  if (!this->device_->has_waiting_command())
+    this->can_drop_ = !this->is_changing_ && this->lost_ == NO_SETTING;
 }
 
 void HomematicIPClimate::save_() {
@@ -106,7 +113,7 @@ void HomematicIPClimate::check_later_() {
 }
 
 /// Sends the next command on the way to the setting. Returns false if it was the last one.
-bool HomematicIPClimate::send_next_(const Setting &setting, const Command &last, bool is_off) {
+bool HomematicIPClimate::send_next_(const Setting &setting, const Status &status, bool is_off) {
   const uint8_t channel = this->device_->state_channel();
   const bool is_cooling = setting.mode == climate::CLIMATE_MODE_COOL;
   Command next{COMMAND_SET_TARGET, channel, PARAMETER_TARGET, setting.target, PARAMETER_MODE, MODE_MANUAL};
@@ -122,9 +129,13 @@ bool HomematicIPClimate::send_next_(const Setting &setting, const Command &last,
       next = {COMMAND_SET_TARGET, channel, PARAMETER_MODE, MODE_OFF};
     }
   }
-  if (std::ranges::equal(next, last))
+  if (std::ranges::equal(next, status.command))
     return false;
-  this->device_->send_command(next);
+  if (status.command.empty() || status.is_waiting) {
+    this->device_->send_command(next);
+  } else {
+    this->device_->send_next_step(next);  // The thermostat is off until the change is complete
+  }
   if (next[0] == COMMAND_SET_COOLING)
     this->is_cooling_.reset();  // It may arrive while its answer is lost
   return true;
@@ -136,7 +147,7 @@ bool HomematicIPClimate::on_status(const Status &status) {
   const auto target = status.find(VALUE_TYPE_TARGET, channel);
   const auto cooling = status.find(VALUE_TYPE_ACTIVE, CHANNEL_COOLING);
   const auto output = status.find(VALUE_TYPE_ACTIVE, CHANNEL_OUTPUT);
-  const bool has_command = !status.command.empty();
+  bool has_command = !status.command.empty();
   if (measured.empty() || target.empty()) {
     const bool is_lost = has_command && status.message.empty();
     if (is_lost) {
@@ -164,6 +175,17 @@ bool HomematicIPClimate::on_status(const Status &status) {
   if (is_off)  // It has no target then
     reported = {this->setting_.has_value() ? this->setting_->target : DEFAULT_TARGET, climate::CLIMATE_MODE_OFF};
 
+  // Someone used the thermostat. Not once a change of the mode has begun, as half of it must not stay.
+  const bool is_changed =
+      reported.mode != this->mode || (!is_off && reported.target / 2.0f != this->target_temperature);
+  if (is_changed && this->has_state() && status.is_new_report && status.is_waiting && !follows_program &&
+      this->can_drop_ && this->device_->drop_limited_command()) {
+    has_command = false;
+    this->is_changing_ = false;
+    if (is_off)
+      reported.target = lroundf(this->target_temperature * 2);  // Not that of the command
+  }
+
   // Only a part of a setting arrived: it is still off, or got the target for cooling after a power failure
   const bool is_half = is_off ? this->is_changing_
                               : mode == MODE_MANUAL && !is_cooling &&
@@ -175,9 +197,11 @@ bool HomematicIPClimate::on_status(const Status &status) {
   if (this->setting_.has_value() && (follows_program || (reported != this->setting_ && (has_command || is_half)))) {
     // The command for cooling is only sent when it is off
     const bool is_certainly_off = is_off && (is_certain || (has_command && status.command[0] == COMMAND_SET_COOLING));
-    is_ignored = !this->send_next_(*this->setting_, status.command, is_certainly_off);
+    const Setting setting = *this->setting_;
+    this->update_can_drop_();
+    is_ignored = !this->send_next_(setting, status, is_certainly_off);
     this->save_();  // It may be turned off for a change
-    if (has_command && (!is_ignored || (is_off && this->is_changing_)))
+    if (has_command && !status.is_waiting && (!is_ignored || (is_off && this->is_changing_)))
       return is_ignored;  // The next answer will show the new state
   } else {
     if (!follows_program)
