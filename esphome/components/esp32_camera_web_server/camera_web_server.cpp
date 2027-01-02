@@ -79,8 +79,12 @@ void CameraWebServer::on_camera_image(const std::shared_ptr<camera::CameraImage>
 }
 
 void CameraWebServer::on_shutdown() {
+  this->stopping_ = true;
   this->running_ = false;
   locked_replace(image_lock, this->image_, nullptr);
+  // Wake a handler waiting for a frame; httpd_stop() waits for it
+  if (this->semaphore_ != nullptr)
+    xSemaphoreGive(this->semaphore_);
   httpd_stop(this->httpd_);
   this->httpd_ = nullptr;
   if (this->semaphore_ != nullptr) {
@@ -149,6 +153,11 @@ esp_err_t CameraWebServer::handler_(struct httpd_req *req) {
 
   locked_replace(image_lock, this->image_, nullptr);
   this->running_ = true;
+  // Checked after setting running_, so a request that starts during on_shutdown() cannot wait for a frame
+  if (this->stopping_) {
+    this->running_ = false;
+    return ESP_FAIL;
+  }
 
   switch (this->mode_) {
     case STREAM:

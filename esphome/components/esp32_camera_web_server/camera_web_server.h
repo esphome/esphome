@@ -2,6 +2,7 @@
 
 #ifdef USE_ESP32
 
+#include <atomic>
 #include <cinttypes>
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
@@ -43,7 +44,9 @@ class CameraWebServer final : public Component, public camera::CameraListener {
   void *httpd_{nullptr};
   SemaphoreHandle_t semaphore_{nullptr};
   std::shared_ptr<camera::CameraImage> image_;
-  bool running_{false};
+  // Set by the main loop and the web server task
+  std::atomic<bool> running_{false};
+  std::atomic<bool> stopping_{false};
   Mode mode_{STREAM};
 };
 
