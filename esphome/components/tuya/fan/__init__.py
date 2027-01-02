@@ -2,7 +2,6 @@ import esphome.codegen as cg
 from esphome.components import fan
 import esphome.config_validation as cv
 from esphome.const import CONF_OPTIMISTIC, CONF_SPEED_COUNT, CONF_SWITCH_DATAPOINT
-import esphome.final_validate as fv
 
 from .. import CONF_SEND_ONLY, CONF_TUYA_ID, Tuya, hub_is_send_only, tuya_ns
 
