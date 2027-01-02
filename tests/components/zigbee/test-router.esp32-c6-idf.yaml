@@ -18,3 +18,18 @@ ota:
       - logger.log:
           format: "Zigbee OTA %.0f%%"
           args: ["x"]
+
+# an internal light is not exposed, so the Zigbee light code is left out of the build
+light:
+  - platform: binary
+    id: internal_light
+    name: internal_light
+    internal: true
+    output: internal_light_out
+
+output:
+  - platform: template
+    id: internal_light_out
+    type: binary
+    write_action:
+      - logger.log: "internal light"

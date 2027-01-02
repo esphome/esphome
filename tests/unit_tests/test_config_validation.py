@@ -1618,6 +1618,12 @@ def test_validate_id_name_reserved_core_names(name: str) -> None:
         cv.validate_id_name(name)
 
 
+@pytest.mark.parametrize("name", ["icmp_input", "ip4_input", "ip_input", "udp_input"])
+def test_validate_id_name_reserved_lwip_names(name: str) -> None:
+    with pytest.raises(Invalid, match="reserved internally"):
+        cv.validate_id_name(name)
+
+
 def test_validate_id_name_integration_conflict() -> None:
     CORE.loaded_integrations = {"mqtt"}
     with pytest.raises(
@@ -2625,6 +2631,31 @@ def test_validate_bytes_uppercase_kilo_points_at_kB(value: str) -> None:
 def test_validate_bytes_negative_exponent() -> None:
     with pytest.raises(Invalid, match="positive exponents"):
         cv.validate_bytes("5m")
+
+
+# ---------------------------------------------------------------------------
+# raw_data
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("hi", b"hi"),
+        ("", b""),
+        ("é", b"\xc3\xa9"),
+        ([0x01, "0xFF", 16], [0x01, 0xFF, 16]),
+        ([], []),
+    ],
+)
+def test_raw_data(value: str | list, expected: bytes | list[int]) -> None:
+    assert cv.raw_data(value) == expected
+
+
+@pytest.mark.parametrize("value", [5, None, {"a": 1}, [256], [-1], ["x"]])
+def test_raw_data_invalid(value: object) -> None:
+    with pytest.raises(Invalid):
+        cv.raw_data(value)
 
 
 # ---------------------------------------------------------------------------

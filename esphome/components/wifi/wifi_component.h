@@ -219,8 +219,9 @@ struct EAPAuth {
 
 using bssid_t = std::array<uint8_t, 6>;
 
-// ESP32: a scan the driver filtered by SSID keeps only this many of its BSSIDs, the strongest ones
-static constexpr size_t WIFI_SCAN_RESULT_BOUND = 12;
+// ESP32: unless the whole list is needed, a scan keeps only this many BSSIDs of the configured networks, the
+// strongest ones
+static constexpr size_t WIFI_SCAN_RESULT_LIMIT = 12 * WIFI_NETWORK_COUNT;
 
 // RP2040's callback delivers results one at a time with no count, so it needs a growable vector
 #if defined(USE_RP2)
@@ -608,6 +609,14 @@ class WiFiComponent final : public Component {
   /// hold a ScanResultsLock for the whole iteration and must call
   /// wifi.request_wifi_scan_results_lock() from their code generation.
   const wifi_scan_vector_t<WiFiScanResult> &get_scan_result() const { return scan_result_; }
+  /// Whether the driver limited the last scan to one network, so its results may lack the others.
+  bool is_scan_filtered() const { return this->is_scan_driver_filtered_(); }
+  /// Whether a scan is running. With a stored network this is the scan to connect, including a wait for the driver
+  /// to accept it. Without one only a scan another component started can run, and it counts while the driver runs
+  /// it, up to the scan timeout.
+  bool is_scanning() const;
+  /// Improv BLE started: the retry cycle scans once for its network list, as it does when the portal opens.
+  void request_provisioning_scan() { this->provisioning_needs_scan_ = true; }
 
   network::IPAddress wifi_soft_ap_ip();
 
@@ -968,6 +977,10 @@ class WiFiComponent final : public Component {
   void start_portal_scan_();
 #endif
   bool is_improv_ble_active_();
+  /// captive_portal or Improv BLE lists the networks found, so it needs a scan after it starts
+  bool is_network_list_provisioning_active_() {
+    return this->is_captive_portal_active_() || this->is_improv_ble_active_();
+  }
 
 #ifdef USE_WIFI_FAST_CONNECT
   bool load_fast_connect_settings_(WiFiAP &params);
@@ -1283,7 +1296,8 @@ class WiFiComponent final : public Component {
 #ifdef USE_WIFI_NETWORK_LIST_SCAN
   bool network_list_scan_{false};
 #endif
-  bool portal_needs_scan_{false};  // No scan has started, or ended with results, since the portal opened
+  // No scan has started, or ended with results, since the portal opened or Improv BLE started
+  bool provisioning_needs_scan_{false};
   bool skip_cooldown_next_cycle_{false};
   bool connected_{false};
   bool post_connect_roaming_{true};  // Enabled by default

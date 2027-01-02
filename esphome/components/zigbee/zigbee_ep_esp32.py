@@ -175,6 +175,31 @@ BINARY_OUTPUT_EP = {
 }
 
 
+# Lights add the level and color control clusters in setup(), from the light's traits
+LIGHT_EP = {
+    CONF_DEVICE_TYPE: "CUSTOM_GATEWAY",
+    CONF_CLUSTERS: [
+        {
+            CONF_CLUSTER_ID: "ON_OFF",
+            CONF_ROLE: "SERVER",
+            CONF_ATTRIBUTES: [
+                {CONF_ATTRIBUTE_ID: 0x4000, CONF_TYPE: "BOOL", CONF_VALUE: True},
+                {CONF_ATTRIBUTE_ID: 0x4001, CONF_TYPE: "UINT16", CONF_VALUE: 0},
+                {CONF_ATTRIBUTE_ID: 0x4002, CONF_TYPE: "UINT16", CONF_VALUE: 0},
+            ],
+        },
+        {
+            CONF_CLUSTER_ID: "GROUPS",
+            CONF_ROLE: "SERVER",
+        },
+        {
+            CONF_CLUSTER_ID: "SCENES",
+            CONF_ROLE: "SERVER",
+        },
+    ],
+}
+
+
 def _pressure_ep(device_type: bool = False) -> dict[str, Any]:
     ep = {
         ALLOWED_UNITS: [UNIT_HECTOPASCAL, UNIT_PASCAL],

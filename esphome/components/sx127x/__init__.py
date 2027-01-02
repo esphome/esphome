@@ -1,5 +1,4 @@
 from dataclasses import dataclass
-from typing import Any
 
 from esphome import automation, pins
 import esphome.codegen as cg
@@ -120,21 +119,11 @@ SHAPING = {
 }
 
 
-def validate_raw_data(value: Any) -> bytes | list[int]:
-    if isinstance(value, str):
-        return value.encode("utf-8")
-    if isinstance(value, list):
-        return cv.Schema([cv.hex_uint8_t])(value)
-    raise cv.Invalid(
-        "data must either be a string wrapped in quotes or a list of bytes"
-    )
-
-
 MAX_PACKET_SIZE = 255
 FIFO_SIZE = 64
 MAX_LONG_PACKET_LENGTH = 1024
 # The radio's payload length register is 8 bits, and empty packets are rejected.
-validate_packet_data = cv.All(validate_raw_data, cv.Length(min=1, max=MAX_PACKET_SIZE))
+validate_packet_data = cv.All(cv.raw_data, cv.Length(min=1, max=MAX_PACKET_SIZE))
 
 
 def is_long_packet(config: ConfigType) -> bool:

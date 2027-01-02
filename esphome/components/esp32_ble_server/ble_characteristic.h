@@ -55,6 +55,8 @@ class BLECharacteristic final {
   BLEService *get_service() { return this->service_; }
   ESPBTUUID get_uuid() { return this->uuid_; }
   std::vector<uint8_t> &get_value() { return this->value_; }
+  /// Whether this connection's CCCD enables notifications or indications for this characteristic.
+  bool is_subscribed(uint16_t conn_id) const { return (this->subscribed_clients_ & (1u << conn_id)) != 0; }
 
   static constexpr uint32_t PROPERTY_READ = 1 << 0;
   static constexpr uint32_t PROPERTY_WRITE = 1 << 1;
@@ -73,10 +75,8 @@ class BLECharacteristic final {
     replace_callback(this->get_callbacks_().on_read, std::forward<F>(callback));
   }
   void clear_on_read() {
-    if (this->callbacks_ != nullptr) {
-      this->callbacks_->on_read.free_if_boxed();
-      this->callbacks_->on_read = {};
-    }
+    if (this->callbacks_ != nullptr)
+      replace_callback(this->callbacks_->on_read, nullptr);
   }
   /// Connection id the read callback gets when no client is reading.
   static constexpr uint16_t NO_CONNECTION = 0xFFFF;

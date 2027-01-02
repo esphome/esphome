@@ -132,13 +132,14 @@ CONFIG_SCHEMA = cv.All(
                 _validate_ascii,
             ),
             cv.Optional(CONF_VERSION, default=0): cv.uint8_t,
-            # Manufacturer code of the node descriptor and of OTA images. Without
-            # it the stack's default stays in the node descriptor and OTA uses 0.
-            cv.Optional(CONF_MANUFACTURER_CODE): cv.All(
-                cv.requires_component(ESP32_DOMAIN),
-                cv.hex_uint16_t,
-            ),
             cv.Optional(CONF_ROUTER, default=False): cv.boolean,
+            cv.Optional(
+                CONF_MANUFACTURER_CODE,
+                visibility=cv.Visibility.YAML_ONLY,
+            ): cv.All(
+                cv.requires_component(ESP32_DOMAIN),
+                cv.int_range(min=0x0000, max=0xFFF4),
+            ),
             cv.Optional(CONF_ON_JOIN): automation.validate_automation({}),
             cv.Optional(CONF_ON_START): automation.validate_automation({}),
             cv.OnlyWith(CONF_WIPE_ON_BOOT, "nrf52", default=False): cv.All(
@@ -306,7 +307,7 @@ async def setup_light(entity: cg.MockObj, config: ConfigType) -> None:
         return
     from .zigbee_esp32 import add_light
 
-    await add_light(entity, config)
+    CORE.add_job(add_light, entity, config)
 
 
 async def setup_number(

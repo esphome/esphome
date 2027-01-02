@@ -1,5 +1,4 @@
 import math
-from typing import Any
 
 from esphome import automation, pins
 import esphome.codegen as cg
@@ -164,16 +163,6 @@ def rf_switch_params(rf_switch: ConfigType) -> list[int]:
     return [used, *levels[:4], 0, *levels[4:]]
 
 
-def validate_raw_data(value: Any) -> bytes | list[int]:
-    if isinstance(value, str):
-        return value.encode("utf-8")
-    if isinstance(value, list):
-        return cv.Schema([cv.hex_uint8_t])(value)
-    raise cv.Invalid(
-        "data must either be a string wrapped in quotes or a list of bytes"
-    )
-
-
 _OUTPUT_LIST = cv.ensure_list(cv.one_of(*RF_SWITCH_OUTPUTS, upper=True))
 
 CONFIG_SCHEMA = (
@@ -279,7 +268,7 @@ automation.register_apply_action(
         {
             cv.GenerateID(): cv.use_id(LR1110),
             cv.Required(CONF_DATA): cv.templatable(
-                cv.All(validate_raw_data, cv.Length(min=1, max=MAX_PACKET_SIZE))
+                cv.All(cv.raw_data, cv.Length(min=1, max=MAX_PACKET_SIZE))
             ),
         },
         key=CONF_DATA,

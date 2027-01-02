@@ -102,6 +102,24 @@ TEST_F(SettingTest, SendsThemAgainAlsoWhenTheConfirmationOfThePairingIsLost) {
   EXPECT_EQ(this->memory_.memory[this->lock_address_], 1);
 }
 
+// It interrupts any of the steps, also when the reply to it is late
+TEST_F(SettingTest, AStopDoesNotDisturbASetting) {
+  this->pair_();
+  uint16_t value = 0x40B0;
+  for (uint32_t after = 0; after < 900; after += 15) {
+    value ^= 0x023A;
+    this->time_->set(value);
+    this->run_(after);
+    this->radio_.lose_from_device = 1;
+    this->run_(100);
+    this->device_->send_command({COMMAND_STOP, 4});
+    this->run_(10000);
+    EXPECT_EQ(this->stored_time_(), value) << after;
+    EXPECT_EQ(times.back(), value) << after;
+    delay(5 * 60 * 1000);
+  }
+}
+
 // At any moment, also between the two bytes of a value
 TEST_F(SettingTest, NeverLeavesHalfAValue) {
   this->pair_();
@@ -124,7 +142,7 @@ TEST_F(SettingTest, NeverLeavesHalfAValue) {
 TEST_F(SettingTest, TheLastValueCounts) {
   this->pair_();
   for (uint32_t pause = 0; pause < 900; pause += 10) {
-    delay(60000);  // Otherwise the airtime would be used up
+    delay(70000);  // Otherwise the airtime would be used up
     this->lock_->set(1);
     this->run_(pause);
     this->lock_->set(0);
@@ -186,7 +204,7 @@ TEST_F(SettingTest, KeepsTheOldValueIfTheNewOneIsRefused) {
 TEST_F(SettingTest, TheSameValueCanBeSetAgain) {
   this->pair_();
   for (uint32_t pause = 0; pause < 900; pause += 3) {
-    delay(60000);  // Otherwise the airtime would be used up
+    delay(70000);  // Otherwise the airtime would be used up
     this->lock_->set(pause % 2);
     this->run_(pause);
     this->lock_->set(pause % 2);
