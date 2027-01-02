@@ -93,11 +93,20 @@ def test_the_code_is_checked_and_hidden() -> None:
 def test_the_key_is_checked_and_hidden() -> None:
     schema = ACTION_REGISTRY["homematicip_monitor.resume"].schema
     config = {"id": ID("monitor")}
-    key = "7E1C93A05BD2468F0E39C7614DB8F225123457"
-    assert isinstance(schema({**config, "key": key})["key"], cv.SensitiveStr)
-    for wrong in (key[:-1], f"{key}0", f"{key[:-1]}x"):
-        with pytest.raises(cv.Invalid, match="38 hexadecimal digits"):
-            schema({**config, "key": wrong})
+    key = "7E1C93A05BD2468F0E39C7614DB8F225"
+    validated = schema({**config, "network_key": key})["network_key"]
+    assert isinstance(validated, cv.SensitiveStr)
+    for wrong in (key[:-1], f"{key}00", f"{key[:-1]}x"):
+        with pytest.raises(cv.Invalid, match="Network key must"):
+            schema({**config, "network_key": wrong})
+
+
+def test_the_number_of_a_device_starts_at_1() -> None:
+    schema = ACTION_REGISTRY["homematicip_monitor.select"].schema
+    config = {"id": ID("monitor")}
+    assert schema({**config, "device": 1})["device"] == 1
+    with pytest.raises(cv.Invalid):
+        schema({**config, "device": 0})
 
 
 def test_the_language_schema_has_the_options_of_the_hub() -> None:

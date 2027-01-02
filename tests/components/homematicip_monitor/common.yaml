@@ -41,7 +41,22 @@ button:
     name: Listen again
     on_press:
       - homematicip_monitor.resume:
-          key: 7E1C93A05BD2468F0E39C7614DB8F225123457
+          network_key: 7E1C93A05BD2468F0E39C7614DB8F225
+  - platform: template
+    name: Show the list
+    on_press:
+      - homematicip_monitor.list:
+  - platform: template
+    name: Select a device
+    on_press:
+      - homematicip_monitor.select:
+          device: 1
+  - platform: template
+    name: Select another device
+    on_press:
+      - homematicip_monitor.select:
+          id: homematicip_monitor_1
+          device: !lambda return 2;
   - platform: template
     name: Stop
     on_press:

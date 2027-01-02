@@ -2,8 +2,10 @@
 
 #include <algorithm>
 #include <cinttypes>
+#include <cmath>
 #include <utility>
 
+#include "esphome/core/hal.h"
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 
@@ -31,14 +33,20 @@ static constexpr uint8_t CONFIGURATION_SET = 8;
 static constexpr uint8_t CONFIGURATION_LINKS = 10;  // A list of them
 static constexpr size_t LINK_OFFSET = 4;
 static constexpr size_t LINK_SIZE = 3;
-// How the log shows a membership: the network key and the address
-static constexpr size_t KEY_SIZE = std::tuple_size_v<Key> + 3;
 
 HomematicIPMonitor::HomematicIPMonitor(packet_interface::PacketInterface *interface) {
   interface->add_packet_interface_listener(
-      [this](const packet_interface::PacketBuffer &data, const packet_interface::PacketMetaData &) {
-        this->receive_(data.as_span());  // Final validation allows no layers, which would add other parts
+      [this](const packet_interface::PacketBuffer &data, const packet_interface::PacketMetaData &meta_data) {
+        // Final validation allows no layers, which would add other parts
+        this->receive_(data.as_span(), meta_data.rssi);
       });
+}
+
+static void warn_of_verbose_log() {
+#ifdef ESPHOME_LOG_HAS_VERBOSE
+  // The packet interface shows how each packet starts, and the API what an action gets
+  ESP_LOGW(TAG, "Do not publish a verbose log, as it can contain the keys and the serial number of the device");
+#endif
 }
 
 void HomematicIPMonitor::start(const std::string &code, bool shows_key) {
@@ -49,29 +57,27 @@ void HomematicIPMonitor::start(const std::string &code, bool shows_key) {
     return;
   }
   this->label_ = *label;
+  this->has_label_ = true;
   this->shows_key_ = shows_key;
-  this->listen_();
+  this->stop_after_a_day_();
   ESP_LOGI(TAG,
            "Now pair the device with its controller. If nothing follows, reset the device first, and check the radio "
            "settings");
-#ifdef ESPHOME_LOG_HAS_VERBOSE  // Then the packet interface shows how each packet starts
-  ESP_LOGW(TAG, "Do not publish a verbose log, as it contains the serial number of the device");
-#endif
+  warn_of_verbose_log();
 }
 
-void HomematicIPMonitor::resume(const std::string &key) {
+void HomematicIPMonitor::resume(const std::string &network_key) {
   this->forget_();
-  std::array<uint8_t, KEY_SIZE> data;
-  if (key.size() != 2 * KEY_SIZE || !parse_hex(key, data.data(), data.size())) {
-    ESP_LOGE(TAG, "This is not a key that the log showed");
+  Key &key = this->membership_.network_key;
+  if (network_key.size() != 2 * key.size() || !parse_hex(network_key, key.data(), key.size())) {
+    key = {};  // It may have read a part
+    ESP_LOGE(TAG, "This is not a network key, which has 32 hexadecimal digits");
     return;
   }
-  Key &network_key = this->membership_.network_key;
-  std::copy_n(data.begin(), network_key.size(), network_key.begin());
-  const uint8_t *address = &data[network_key.size()];
-  this->membership_.address = encode_uint24(address[0], address[1], address[2]);
-  this->listen_();
-  ESP_LOGI(TAG, "The messages of the device follow, for a day or until the board restarts");
+  this->has_network_key_ = true;
+  this->stop_after_a_day_();
+  ESP_LOGI(TAG, "Now use the device, then show the list and select the device");
+  warn_of_verbose_log();
 }
 
 void HomematicIPMonitor::stop() {
@@ -79,8 +85,61 @@ void HomematicIPMonitor::stop() {
   ESP_LOGI(TAG, "Stopped");
 }
 
-void HomematicIPMonitor::listen_() {
-  this->is_started_ = true;
+void HomematicIPMonitor::list() {
+  const auto *const selected = std::ranges::find(this->devices_, this->membership_.address, &Device::address);
+  if (selected != this->devices_.end()) {
+    ESP_LOGI(TAG, "Number %u is selected", selected->number);
+  } else if (this->has_network_key_) {
+    ESP_LOGI(TAG, "No device is selected");
+  } else if (this->has_label_) {
+    ESP_LOGI(TAG, "The device is not paired yet");
+  } else {
+    ESP_LOGI(TAG, "Not started");
+    return;
+  }
+  if (this->has_network_key_) {
+    ESP_LOGI(TAG, "Heard %" PRIu32 " packets, %" PRIu32 " of them with this network key", this->packets_,
+             this->packets_with_key_);
+  } else {
+    ESP_LOGI(TAG, "Heard %" PRIu32 " packets", this->packets_);
+  }
+  if (this->devices_.empty() && this->has_heard_other_key_) {
+    ESP_LOGW(TAG, "If you have used the device, the network key is wrong, or the board is too far away and only hears "
+                  "devices of others");
+  } else if (this->devices_.empty() && (this->packets_ == 0 || this->has_network_key_)) {
+    ESP_LOGW(TAG, "If you have used the device, check the radio settings, and put the board closer to the device");
+  }
+  const uint32_t now = millis();
+  for (const Device &device : this->devices_) {
+    const uint32_t seconds = (now - device.last_heard_ms) / 1000;
+    if (std::isnan(device.rssi)) {
+      ESP_LOGI(TAG, "Number %u: %" PRIu32 " s ago", device.number, seconds);
+    } else {
+      ESP_LOGI(TAG, "Number %u: %" PRIu32 " s ago, %.0f dBm", device.number, seconds, device.rssi);
+    }
+  }
+}
+
+void HomematicIPMonitor::select(int32_t number) {
+  const auto *const device = std::ranges::find(this->devices_, number, &Device::number);
+  if (device == this->devices_.end()) {
+    ESP_LOGW(TAG, "The list has no number %" PRId32 ". Show it to see all numbers", number);
+    return;
+  }
+  this->select_address_(device->address);
+  ESP_LOGI(TAG,
+           "From now on, the log shows the messages of number %" PRId32
+           ". If some come when you use other devices, it is the controller",
+           number);
+}
+
+void HomematicIPMonitor::select_address_(uint32_t address) {
+  this->membership_.address = address;
+  this->last_counters_ = {};
+  this->has_told_of_format_ = false;
+}
+
+void HomematicIPMonitor::stop_after_a_day_() {
   this->set_timeout(STOP_TIMEOUT_ID, MAX_TIME_MS, [this]() {
     this->forget_();
     ESP_LOGI(TAG, "Stopped after a day");
@@ -90,7 +149,8 @@ void HomematicIPMonitor::listen_() {
 void HomematicIPMonitor::forget_() {
   this->cancel_timeout(STOP_TIMEOUT_ID);
   this->cancel_timeout(REPLY_TIMEOUT_ID);
-  this->is_started_ = false;
+  this->has_label_ = false;
+  this->has_network_key_ = false;
   this->shows_key_ = false;
   this->has_told_of_format_ = false;
   this->other_device_ = 0;
@@ -98,23 +158,46 @@ void HomematicIPMonitor::forget_() {
   this->membership_ = {};
   this->request_ = {};
   this->last_counters_ = {};
+  this->packets_ = 0;
+  this->clear_list_();
 }
 
-void HomematicIPMonitor::receive_(std::span<const uint8_t> packet) {
-  if (!this->is_started_)
+void HomematicIPMonitor::clear_list_() {
+  this->devices_.clear();
+  this->packets_with_key_ = 0;
+  this->has_told_of_full_list_ = false;
+  this->has_heard_other_key_ = false;
+}
+
+void HomematicIPMonitor::receive_(std::span<const uint8_t> packet, float rssi) {
+  if (!this->has_label_ && !this->has_network_key_)
     return;
   Frame frame;
   const bool is_known_format = frame.decode(packet);  // If not, its addresses can still be read
   if (frame.is_acknowledgement())
     return;
+  this->packets_++;
   if (is_known_format && !frame.is_encrypted()) {
-    this->receive_pairing_(frame);
+    if (this->has_label_)
+      this->receive_pairing_(frame);
     return;
   }
-  // Nothing is decrypted for other devices, so a hub on the same radio answers its own ones as fast as without this
+  if (!this->has_network_key_)
+    return;
+  const uint32_t source = frame.source();
   const uint32_t address = this->membership_.address;
-  const bool is_from_device = frame.source() == address;
-  if (address == 0 || (!is_from_device && frame.destination() != address))
+  const bool is_from_device = source == address;
+  const bool is_selected = address != 0 && (is_from_device || frame.destination() == address);
+  const bool is_in_list = std::ranges::find(this->devices_, source, &Device::address) != this->devices_.end();
+  // Decrypts no more than it has to, so that a hub on the same radio answers its devices in time
+  const bool is_decrypted =
+      is_known_format && (is_selected || !is_in_list) && frame.decrypt(this->membership_.network_key);
+  if (is_in_list || is_decrypted) {
+    this->hear_device_(source, rssi);
+  } else if (is_known_format) {
+    this->has_heard_other_key_ = true;
+  }
+  if (!is_selected)
     return;
   if (!is_known_format) {
     if (!std::exchange(this->has_told_of_format_, true)) {
@@ -123,7 +206,7 @@ void HomematicIPMonitor::receive_(std::span<const uint8_t> packet) {
     return;
   }
   // Counter frames can come between a frame and its repetition, so they do not count as the last one
-  if (!frame.decrypt(this->membership_.network_key) || frame.content() == Content::CONTENT_COUNTER)
+  if (!is_decrypted || frame.content() == Content::CONTENT_COUNTER)
     return;
   // Without an acknowledgement, the same frame is sent again
   if (std::exchange(this->last_counters_[is_from_device], frame.counter()) == frame.counter())
@@ -136,6 +219,28 @@ void HomematicIPMonitor::receive_(std::span<const uint8_t> packet) {
     ESP_LOGI(TAG, "Device %s something of content type %u, which starts with %02x", LOG_STR_ARG(verb),
              static_cast<uint8_t>(frame.content()), frame.payload()[0]);
   }
+}
+
+void HomematicIPMonitor::hear_device_(uint32_t address, float rssi) {
+  this->packets_with_key_++;
+  auto *device = std::ranges::find(this->devices_, address, &Device::address);
+  if (device == this->devices_.end()) {
+    if (this->devices_.size() == MAX_DEVICES) {
+      if (!std::exchange(this->has_told_of_full_list_, true)) {
+        ESP_LOGW(TAG, "The list is full, so more devices are missing there");
+      }
+      return;
+    }
+    const uint8_t number = this->devices_.size() + 1;
+    this->devices_.push_back({.address = address, .number = number});
+    device = this->devices_.end() - 1;
+    if (this->membership_.address == 0) {  // Later, the log is only for the messages
+      ESP_LOGI(TAG, "Number %u is new in the list", number);
+    }
+  }
+  device->last_heard_ms = millis();
+  device->rssi = rssi;
+  std::rotate(this->devices_.begin(), device, device + 1);
 }
 
 // As people publish this log
@@ -210,19 +315,21 @@ void HomematicIPMonitor::receive_pairing_(const Frame &frame) {
     return;
   }
   this->cancel_timeout(REPLY_TIMEOUT_ID);
+  this->clear_list_();  // The network key may be another one than before
   this->membership_ = *membership;
+  this->has_network_key_ = true;
+  this->select_address_(membership->address);
+  this->hear_device_(membership->address, NAN);  // So far, only the controller used this address
   ESP_LOGI(TAG, "Device is paired. Its messages follow, for a day or until the board restarts");
   if (this->shows_key_)
     this->log_key_();
 }
 
 void HomematicIPMonitor::log_key_() {
-  std::array<uint8_t, KEY_SIZE> data;
-  put_be24(std::ranges::copy(this->membership_.network_key, data.data()).out, this->membership_.address);
-  char hex[format_hex_size(KEY_SIZE)];
-  format_hex_to(hex, data);
+  char hex[format_hex_size(std::tuple_size_v<Key>)];
+  format_hex_to(hex, this->membership_.network_key);
   // Without the word that the lines to publish have
-  ESP_LOGW(TAG, "Never share this key. It lets you listen again without pairing: %s", hex);
+  ESP_LOGW(TAG, "Never share this network key. It lets you listen again without pairing: %s", hex);
 }
 
 }  // namespace esphome::homematicip_monitor
