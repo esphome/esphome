@@ -6,7 +6,7 @@
 #include "esphome/core/hal.h"
 #include "esphome/core/log.h"
 
-#include "opentherm.h"
+#include "opentherm_polling.h"
 
 #ifdef OPENTHERM_USE_SENSOR
 #include "esphome/components/sensor/sensor.h"
@@ -46,7 +46,7 @@ class OpenthermHub final : public Component {
   // Communication pins for the OpenTherm interface
   InternalGPIOPin *in_pin_, *out_pin_;
   // The OpenTherm interface
-  std::unique_ptr<OpenTherm> opentherm_;
+  std::unique_ptr<OpenThermPolling> opentherm_;
 
   OPENTHERM_SENSOR_LIST(OPENTHERM_DECLARE_SENSOR, )
 
