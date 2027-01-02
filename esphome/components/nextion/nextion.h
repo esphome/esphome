@@ -1457,16 +1457,38 @@ class Nextion final : public NextionBase, public PollingComponent, public uart::
   NextionCommandPacer command_pacer_{0};
 
   /**
-   * @brief Process any commands in the queue that are pending due to command spacing
+   * @brief Process any commands in the queue that are pending due to command spacing or a waveform transfer
    *
    * This method checks if the first item in the nextion_queue_ has a pending command
    * that was previously blocked by command spacing. If spacing now allows and a
    * pending command exists, it attempts to send the command. Once successfully sent,
    * the pending command is cleared and the queue item continues normal processing.
    *
-   * Called from loop() to retry sending commands that were delayed by spacing.
+   * Called from loop() to retry sending commands that were delayed by spacing, then the addt of a waiting waveform.
    */
   void process_pending_in_queue_();
+
+  /// Whether an addt went out and the display has not answered it with 0xFE yet. The display takes the bytes after its
+  /// 0xFE as waveform values, so nothing else may go out before them.
+  bool is_addt_sent_() const {
+#ifdef USE_NEXTION_WAVEFORM
+    // queue_time is 0 until the addt goes out
+    return !this->waveform_queue_.empty() && this->waveform_queue_.front()->queue_time != 0;
+#else   // USE_NEXTION_WAVEFORM
+    return false;
+#endif  // USE_NEXTION_WAVEFORM
+  }
+
+  /// Whether a new command waits in the queue: older ones still wait, an addt waits for its 0xFE, or the filler for a
+  /// lost 0xFE waits for its error
+  bool must_queue_commands_() const {
+    return this->has_unsent_commands_() || this->is_addt_sent_() || this->connection_state_.waveform_filler_pending_;
+  }
+
+#ifdef USE_NEXTION_WAVEFORM
+  /// When the waveform values last went out
+  uint32_t values_sent_time_{0};
+#endif  // USE_NEXTION_WAVEFORM
 
   /**
    * @brief Whether the queue still holds a command that has not reached the wire.
@@ -1484,6 +1506,19 @@ class Nextion final : public NextionBase, public PollingComponent, public uart::
   /// Fixed-size ring buffer for waveform queue. Nextion supports at most 4 waveform
   /// channels (IDs 0-3), so 4 entries is both the correct maximum and a safe default.
   StaticRingBuffer<NextionQueue *, 4> waveform_queue_;
+  /// Releases the entry at the front of waveform_queue_ and removes it
+  void pop_waveform_entry_();
+  /// pop_waveform_entry_() for an addt that sent no values; they stay in the sensor's buffer
+  void drop_waveform_entry_();
+  /// The display sent 0xFE: the values the addt announced go out
+  void send_waveform_values_();
+#ifdef USE_NEXTION_COMMAND_SPACING
+  /// Whether the display sent something that loop() has not read or handled yet
+  bool has_unhandled_answers_();
+  /// is_addt_sent_(), but removes the entry of an addt whose 0xFE is taken as lost, see MAX_ADDT_WAIT_MS, and sends
+  /// filler for the values it announced. Also holds the commands while the filler's error may come.
+  bool must_wait_for_waveform_();
+#endif  // USE_NEXTION_COMMAND_SPACING
   /// Releases every entry of waveform_queue_ and empties it
   void clear_waveform_queue_();
 #endif  // USE_NEXTION_WAVEFORM
@@ -1512,8 +1547,7 @@ class Nextion final : public NextionBase, public PollingComponent, public uart::
   /**
    * @brief Status flags for Nextion display state management
    *
-   * Uses bitfields to pack multiple boolean states into a single byte,
-   * saving 5 bytes of RAM compared to individual bool variables.
+   * Uses bitfields to pack the boolean states into two bytes instead of one byte per flag.
    */
   struct {
     uint8_t is_connected_ : 1;              ///< Connection established with Nextion display
@@ -1522,9 +1556,15 @@ class Nextion final : public NextionBase, public PollingComponent, public uart::
     uint8_t nextion_reports_is_setup_ : 1;  ///< Nextion has reported successful initialization
     uint8_t is_updating_ : 1;               ///< TFT firmware update is currently in progress
     uint8_t auto_wake_on_touch_ : 1;        ///< Display should wake automatically on touch (default: true)
+    uint8_t waveform_done_pending_ : 1;     ///< Waveform values went out and their 0xFD has not come yet
     uint8_t startup_message_seen_ : 1;      ///< The last message was 0x00 0x00 0x00, after the first setup
-    uint8_t reserved_ : 1;                  ///< Reserved bits for future flag additions
+    uint8_t waveform_filler_pending_ : 1;   ///< The filler for a lost 0xFE went out, and its error may still come
   } connection_state_{};                    ///< Zero-initialized status flags (all start as false)
+#ifdef USE_NEXTION_WAVEFORM
+  /// The number of values the addt at the front of waveform_queue_ announced; only that one can be out. After its 0xFE,
+  /// the number of values that went out.
+  uint8_t addt_count_{0};
+#endif  // USE_NEXTION_WAVEFORM
 
   /// Sends bkcmd=3 and the configured brightness, start page, wake-up page, touch timeout and wake on touch
   void send_setup_commands_();
@@ -1563,7 +1603,7 @@ class Nextion final : public NextionBase, public PollingComponent, public uart::
   /**
    * @brief Add a command to the Nextion queue with a pending command for retry
    *
-   * This method creates a queue entry for a command that was blocked by command spacing.
+   * This method creates a queue entry for a command that was blocked by command spacing or a waveform transfer.
    * The command string is stored in the queue item's pending_command field so it can
    * be retried later when spacing allows. This ensures commands are not lost when
    * sent too quickly.

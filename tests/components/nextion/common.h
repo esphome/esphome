@@ -76,6 +76,8 @@ class RecordingUART : public uart::UARTComponent {
 
   /// The display sends these bytes and the three 0xFF that end each message
   void send_from_display(const std::string &message) { this->received_ += message + "\xFF\xFF\xFF"; }
+  /// Bytes from the display without the terminator, as a damaged message leaves them
+  void send_raw_from_display(const std::string &bytes) { this->received_ += bytes; }
   /// The display answers a command with success
   void send_success_answer() { this->send_from_display("\x01"); }
   /// The display sends 0x88 when it is ready after a start; some pages send it when they open
