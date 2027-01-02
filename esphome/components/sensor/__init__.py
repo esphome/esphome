@@ -617,6 +617,11 @@ async def _value_list_table(values: list[Any]) -> MockObj:
 async def filter_out_filter_to_code(config: Any, filter_id: ID) -> MockObj:
     if not isinstance(config, list):
         config = [config]
+    # NaN needs no rounding to the sensor's accuracy, so no value table either
+    if _is_nan_only(config):
+        return APPLY_FILTER.new(
+            filter_id, ["if (std::isnan(x))", "  return {};", "return x;"], share=True
+        )
     return cg.new_Pvariable(filter_id, await _value_list_table(config))
 
 
