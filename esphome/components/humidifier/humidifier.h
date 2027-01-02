@@ -69,6 +69,14 @@ static_assert(std::is_trivially_copyable_v<HumidifierCall> && (sizeof(void *) !=
               "HumidifierCall must stay trivially copyable and within 12 bytes on 32-bit");
 
 class Humidifier : public EntityBase {
+ protected:
+  static constexpr uint8_t NO_MODE = 0xFF;
+
+  // First, so these two bytes use the padding at the end of EntityBase
+  uint8_t mode_{NO_MODE};
+  bool on_ : 1 {false};
+  bool active_ : 1 {false};
+
  public:
   HumidifierTraits traits;
 
@@ -108,13 +116,8 @@ class Humidifier : public EntityBase {
   /// Dispatch the validated call to the device; publish once the state is known.
   virtual void control(const HumidifierCall &call) = 0;
 
-  static constexpr uint8_t NO_MODE = 0xFF;
-
   float current_humidity_{NAN};
   float target_humidity_{NAN};
-  uint8_t mode_{NO_MODE};
-  bool on_ : 1 {false};
-  bool active_ : 1 {false};
 };
 
 /// Entity header, device class, icon and traits for a platform's dump_config(); use LOG_HUMIDIFIER.

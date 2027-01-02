@@ -191,6 +191,16 @@ struct ClimateDeviceRestoreState {
  */
 class Climate : public EntityBase {
  public:
+  // First, so these three bytes use the padding at the end of EntityBase
+  /// The active mode of the climate device.
+  ClimateMode mode{CLIMATE_MODE_OFF};
+
+  /// The active state of the climate device.
+  ClimateAction action{CLIMATE_ACTION_OFF};
+
+  /// The active swing mode of the climate device.
+  ClimateSwingMode swing_mode{CLIMATE_SWING_OFF};
+
   Climate() {}
 
   /** Add a callback for the climate device state, each time the state of the climate device is updated
@@ -312,15 +322,6 @@ class Climate : public EntityBase {
 
   /// The active preset of the climate device.
   optional<ClimatePreset> preset;
-
-  /// The active mode of the climate device.
-  ClimateMode mode{CLIMATE_MODE_OFF};
-
-  /// The active state of the climate device.
-  ClimateAction action{CLIMATE_ACTION_OFF};
-
-  /// The active swing mode of the climate device.
-  ClimateSwingMode swing_mode{CLIMATE_SWING_OFF};
 
   /// Get the active custom fan mode (read-only access). Returns StringRef.
   StringRef get_custom_fan_mode() const { return StringRef::from_maybe_nullptr(this->custom_fan_mode_); }
