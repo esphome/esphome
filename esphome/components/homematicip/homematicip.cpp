@@ -257,7 +257,7 @@ void Device::send_message(const std::string &message) {
     ESP_LOGE(TAG, "Only a command can be sent, as the log shows it, such as 86090201c8");
     return;
   }
-  if (this->is_requested_(Task::TASK_COMMAND)) {
+  if (!this->command_.empty() && !this->is_command_sent_) {
     ESP_LOGW(TAG, "This command replaces the last one, which was not sent yet");
   }
   this->send_command(Command(data.begin() + COMMAND_OFFSET, data.begin() + size));
@@ -266,8 +266,8 @@ void Device::send_message(const std::string &message) {
 #ifdef USE_HOMEMATICIP_SETTINGS
 void Device::write_setting(uint32_t channel, uint32_t list, uint32_t index, uint32_t value, uint32_t size) {
   Setting *const setting = this->settings_;
-  if (setting == nullptr)
-    return;  // Only the action creates it
+  if (setting == nullptr || !this->is_custom_())
+    return;  // Only the action creates it, and the first one of a known model is another setting
   // A lambda can return anything, and the wrong setting must not be changed
   if (channel > UINT8_MAX || list > UINT8_MAX || size < 1 || size > 2 || index > UINT8_MAX + 1 - size ||
       value >> 8 * size != 0) {
@@ -464,6 +464,9 @@ Frame HomematicIP::make_task_(Device &device, Task task) {
 #endif
   } else if (task == Task::TASK_COMMAND) {
     device.take_level_();
+#ifdef USE_HOMEMATICIP_CUSTOM
+    device.is_command_sent_ = true;
+#endif
     message = {ANSWER_REQUESTED | TYPE_COMMAND, ++device.sequence_};
     for (const uint8_t byte : device.command_)
       message.push_back(byte);
@@ -634,6 +637,10 @@ bool HomematicIP::drop_requests_(Device &device) {
   if (this->exchange_.device == &device)
     this->release_exchange_(false);  // A command may wait for its end
   const bool has_command = !device.command_.empty() || device.is_requested_(Task::TASK_COMMAND);
+  if (device.is_custom_() && device.pending_setting_() != nullptr) {
+    ESP_LOGW(TAG, "Device %" PRIu32 ": the setting was not written, as it was unpaired", this->number_(device));
+    device.drop_settings_();
+  }
   device.requested_ = 0;
   device.is_interrupted_ = false;
   device.drop_levels_();
@@ -1080,12 +1087,18 @@ void HomematicIP::give_up_exchange_(uint32_t now) {
     device.request_links_();
 #endif
   }
-  if (device.is_custom_() && (this->exchange_.task == Task::TASK_SETTING || !device.verified_))
-    device.drop_settings_();  // Nobody expects that an experiment is carried out much later
-  if (!device.is_requested_(Task::TASK_COMMAND))
-    device.drop_levels_();  // They must not come much later
   // It acknowledged the last request, but its answer did not come, or showed that nothing had changed
   const bool has_received = this->exchange_.step == Step::STEP_ANSWER;
+  if (device.is_custom_() && device.pending_setting_() != nullptr) {
+    const bool is_other_request = expects_answer(this->exchange_.task) && this->exchange_.task != Task::TASK_SETTING;
+    if (device.is_requested_(Task::TASK_COMMAND) || (has_received && is_other_request)) {
+      device.request_(Task::TASK_SETTING);  // It did not get all attempts yet
+    } else {
+      device.drop_settings_();  // Nobody expects that an experiment is carried out much later
+    }
+  }
+  if (!device.is_requested_(Task::TASK_COMMAND))
+    device.drop_levels_();  // They must not come much later
   if (!has_received)
     device.publish_contact_(false, NAN, now);
   this->report_failure_(
@@ -1137,6 +1150,12 @@ bool HomematicIP::start_exchange_(uint32_t now) {
     const bool has_airtime = this->can_request_(reserved_ms) ||
                              (is_answer_task(task) && this->answer_airtime_.used() < RESERVED_FOR_ANSWERS_MS);
     if (!has_airtime || !this->has_counter_()) {
+      if (device->is_custom_() &&
+          (device->is_requested_(Task::TASK_SETTING) || device->is_requested_(Task::TASK_READ))) {
+        ESP_LOGW(TAG, "Device %" PRIu32 ": no setting read or written, as the time is missing or the airtime used up",
+                 this->number_(*device));
+        device->drop_settings_();
+      }
       // The rest would come too late
       device->requested_ &= static_cast<uint8_t>(Task::TASK_SETTING) | static_cast<uint8_t>(Task::TASK_LINK);
       device->request_(Task::TASK_STATUS);

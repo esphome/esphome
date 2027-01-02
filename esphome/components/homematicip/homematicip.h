@@ -158,6 +158,9 @@ class Device final {
     this->is_interrupted_ = false;
     this->failures_ = 0;  // A new command gets all attempts
     this->command_ = command;
+#ifdef USE_HOMEMATICIP_CUSTOM
+    this->is_command_sent_ = false;
+#endif
     this->request_(Task::TASK_COMMAND);
   }
   void request_status() { this->request_(Task::TASK_STATUS); }
@@ -382,6 +385,9 @@ class Device final {
 #ifdef USE_HOMEMATICIP_UNPAIR
   bool unpairing_{false};  // Until it is paired again, as it may miss the end
   bool unpaired_{false};   // It seems to have forgotten the key
+#endif
+#ifdef USE_HOMEMATICIP_CUSTOM
+  bool is_command_sent_{false};  // At least once
 #endif
   bool is_interrupted_{false};  // The answer to the last message may still come
   uint8_t failures_{0};         // In sends, so that the frames of an interrupted exchange count as well
