@@ -1,0 +1,11 @@
+# Common I2C configuration for RTL8710B Arduino tests
+
+substitutions:
+  scl_pin: PA22
+  sda_pin: PA19
+
+i2c:
+  - id: i2c_bus
+    scl: ${scl_pin}
+    sda: ${sda_pin}
+    scan: true
