@@ -1,5 +1,7 @@
 import difflib
+import json
 import logging
+from pathlib import Path
 
 from esphome import automation, pins
 import esphome.codegen as cg
@@ -12,11 +14,16 @@ from esphome.components.const import (
     CONF_PIXEL_FORMAT,
 )
 from esphome.components.display import DOMAIN as DISPLAY_DOMAIN
-from esphome.components.esp32 import add_idf_component, add_idf_sdkconfig_option
+from esphome.components.esp32 import (
+    add_extra_build_file,
+    add_idf_component,
+    add_idf_sdkconfig_option,
+)
 from esphome.components.esp32.const import VARIANT_ESP32P4
 from esphome.components.esp_ldo import DOMAIN as ESP_LDO_DOMAIN
 import esphome.config_validation as cv
 from esphome.const import (
+    CONF_BUILD_PATH,
     CONF_CHANNEL,
     CONF_FREQUENCY,
     CONF_I2C_ID,
@@ -35,14 +42,16 @@ from esphome.types import ConfigType
 from .const import (
     CONF_EXTERNAL_CLOCK,
     CONF_HORIZONTAL_FLIP,
+    CONF_IPA_CONFIGURATION_FILE,
     CONF_ON_IMAGE,
     CONF_ON_STREAM_START,
     CONF_ON_STREAM_STOP,
     CONF_POWER_PIN,
     CONF_SCCB_FREQUENCY,
+    CONF_SENSOR_DRIVER,
     CONF_VERTICAL_FLIP,
 )
-from .sensors import SENSOR_FORMATS, format_resolution, sensor_formats
+from .sensors import SENSOR_FORMATS, SENSORS, format_resolution, sensor_formats
 
 DOMAIN = "mipi_csi"
 CODEOWNERS = ["@Horstexplorer"]
@@ -85,9 +94,34 @@ FLIP_FLAGS = {CONF_HORIZONTAL_FLIP: 0, CONF_VERTICAL_FLIP: 2}
 
 def validate_sensor(value: str) -> str:
     """A built-in sensor, or one whose driver comes from another IDF component."""
-    value = cv.string_strict(value).strip().upper()
-    if value not in SENSOR_FORMATS:
-        # Warn only: real sensors such as SC2356 are one digit from a built-in name
+    return cv.string_strict(value).strip().upper()
+
+
+def _resolve_sensor(config: ConfigType) -> ConfigType:
+    """Resolve an explicitly selected built-in driver; preserve external names."""
+    value = config[CONF_SENSOR]
+    if (driver := config.get(CONF_SENSOR_DRIVER)) is not None:
+        definition = SENSORS.get(driver)
+        if definition is None or (value != driver and value not in definition.aliases):
+            raise cv.Invalid(
+                f"Sensor '{value}' is not a registered alias of driver '{driver}'",
+                path=[CONF_SENSOR_DRIVER],
+            )
+        config[CONF_SENSOR] = driver
+        return config
+
+    if value not in SENSORS:
+        # Warn only: existing external driver configurations must remain valid.
+        for name, definition in SENSORS.items():
+            if value in definition.aliases:
+                _LOGGER.warning(
+                    "Sensor '%s' is not built into esp_cam_sensor under this name. Set "
+                    "'sensor_driver: %s' to use the built-in driver, or provide its driver from "
+                    "another IDF component (for example under esp32: framework: components:).",
+                    value,
+                    name,
+                )
+                return config
         close = difflib.get_close_matches(value, SENSOR_FORMATS, n=1, cutoff=0.8)
         _LOGGER.warning(
             "Sensor '%s' is not built into esp_cam_sensor%s. Its driver must come from another "
@@ -95,7 +129,7 @@ def validate_sensor(value: str) -> str:
             value,
             f" (did you mean '{close[0]}'?)" if close else "",
         )
-    return value
+    return config
 
 
 def _validate_resolution(config: ConfigType) -> ConfigType:
@@ -112,6 +146,61 @@ def _validate_resolution(config: ConfigType) -> ConfigType:
     return config
 
 
+def _ipa_build_file(sensor: str) -> str:
+    """Where the IPA JSON is staged, relative to the build directory."""
+    return f"mipi_csi/{sensor.lower()}_ipa.json"
+
+
+def _ipa_build_path(sensor: str) -> Path:
+    """Absolute path of the staged IPA JSON, as CMake runs in another directory."""
+    return CORE.relative_build_path(_ipa_build_file(sensor)).resolve()
+
+
+def _validate_ipa_configuration(config: ConfigType) -> ConfigType:
+    if (source := config.get(CONF_IPA_CONFIGURATION_FILE)) is None:
+        return config
+    sensor = config[CONF_SENSOR]
+    definition = SENSORS.get(sensor)
+    if definition is None or (ipa := definition.ipa) is None:
+        raise cv.Invalid(
+            f"Custom IPA configuration is not registered for sensor '{sensor}'",
+            path=[CONF_IPA_CONFIGURATION_FILE],
+        )
+    preset = ipa.preset_path(source)
+    try:
+        path = preset or cv.file_(source)
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, cv.Invalid) as err:
+        raise cv.Invalid(
+            f"Cannot read IPA configuration: {err}",
+            path=[CONF_IPA_CONFIGURATION_FILE],
+        ) from err
+    if (
+        not isinstance(data, dict)
+        or data.get("version") != 1
+        or not isinstance(data.get(ipa.json_key), dict)
+    ):
+        raise cv.Invalid(
+            f"Expected a version 1 IPA JSON with a {ipa.json_key} configuration object",
+            path=[CONF_IPA_CONFIGURATION_FILE],
+        )
+    # esp_ipa joins its JSON paths with spaces into one argument of its generator,
+    # so a path with whitespace breaks the build for presets and local files alike.
+    staged = _ipa_build_path(sensor)
+    if any(char.isspace() for char in str(staged)):
+        raise cv.Invalid(
+            f"The build directory '{staged.parent.parent}' contains whitespace, which "
+            "the IPA configuration generator cannot handle. Move the configuration "
+            f"to a directory without spaces or set '{CONF_BUILD_PATH}:' under "
+            "'esphome:' to one",
+            path=[CONF_IPA_CONFIGURATION_FILE],
+        )
+    # A preset keeps its name: its install path would make the config hash differ between machines
+    if preset is None:
+        config[CONF_IPA_CONFIGURATION_FILE] = path
+    return config
+
+
 def _request_high_performance_networking(config: ConfigType) -> ConfigType:
     """Streams send whole frames; the default lwIP buffers cap them at about a third of the frame rate."""
     network.require_high_performance_networking()
@@ -123,7 +212,9 @@ CONFIG_SCHEMA = cv.All(
         {
             cv.GenerateID(): cv.declare_id(MipiCsiCamera),
             cv.Required(CONF_SENSOR): validate_sensor,
+            cv.Optional(CONF_SENSOR_DRIVER): cv.one_of(*SENSORS, upper=True),
             cv.Optional(CONF_RESOLUTION): cv.dimensions,
+            cv.Optional(CONF_IPA_CONFIGURATION_FILE): cv.string_strict,
             cv.Optional(CONF_PIXEL_FORMAT, default="RGB565"): cv.one_of(
                 *PIXEL_FORMATS, upper=True
             ),
@@ -152,7 +243,9 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(CONF_ON_IMAGE): automation.validate_automation({}),
         }
     ).extend(cv.COMPONENT_SCHEMA),
+    _resolve_sensor,
     _validate_resolution,
+    _validate_ipa_configuration,
     _request_high_performance_networking,
     cv.only_with_framework(Framework.ESP_IDF),
     esp32.only_on_variant(supported=[VARIANT_ESP32P4]),
@@ -278,6 +371,20 @@ def _add_idf_config(config: ConfigType) -> None:
         add_idf_sdkconfig_option(f"CONFIG_CAMERA_{sensor}", True)
         for fmt in sensor_formats(sensor, config.get(CONF_RESOLUTION)):
             add_idf_sdkconfig_option(f"CONFIG_CAMERA_{sensor}_MIPI_{fmt}", True)
+
+    if (source := config.get(CONF_IPA_CONFIGURATION_FILE)) is not None:
+        ipa = SENSORS[sensor].ipa
+        assert ipa is not None  # Verified by the configuration validator.
+        add_extra_build_file(_ipa_build_file(sensor), ipa.preset_path(source) or source)
+        prefix = ipa.kconfig_prefix
+        add_idf_sdkconfig_option(f"{prefix}_DEFAULT_IPA_JSON_CONFIGURATION_FILE", False)
+        add_idf_sdkconfig_option(
+            f"{prefix}_CUSTOMIZED_IPA_JSON_CONFIGURATION_FILE", True
+        )
+        add_idf_sdkconfig_option(
+            f"{prefix}_CUSTOMIZED_IPA_JSON_CONFIGURATION_FILE_PATH",
+            _ipa_build_path(sensor).as_posix(),
+        )
 
     for option, value in {
         "CONFIG_ESP_VIDEO_ENABLE_MIPI_CSI_VIDEO_DEVICE": True,
