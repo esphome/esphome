@@ -28,12 +28,16 @@ from esphome.const import (
     CONF_DEVICES,
     CONF_DURATION,
     CONF_ID,
+    CONF_INDEX,
+    CONF_MESSAGE,
     CONF_MODEL,
     CONF_NUMBER,
     CONF_ON_MESSAGE,
+    CONF_SIZE,
     CONF_TEMPERATURE_OFFSET,
     CONF_TIME_ID,
     CONF_TYPE,
+    CONF_VALUE,
 )
 from esphome.core import HexInt, Lambda, core_data_accessor
 from esphome.cpp_generator import MockObj
@@ -48,6 +52,7 @@ DOMAIN = "homematicip"
 CONF_CHILD_LOCK = "child_lock"
 CONF_HEATING_TYPE = "heating_type"
 CONF_HOMEMATICIP_DEVICE_ID = "homematicip_device_id"
+CONF_LIST = "list"
 CONF_NETWORK_KEY = "network_key"
 CONF_RUNNING_TIME_DOWN = "running_time_down"
 CONF_RUNNING_TIME_UP = "running_time_up"
@@ -66,11 +71,17 @@ MODEL_PLUG = "bosch-smart-plug"
 MAX_DEVICES = 255
 MAX_PACKET_SIZE = 61
 PAIR_ACTION = "homematicip.pair"
+READ_SETTINGS_ACTION = "homematicip.read_settings"
+SEND_MESSAGE_ACTION = "homematicip.send_message"
 UNPAIR_ACTION = "homematicip.unpair"
+WRITE_SETTING_ACTION = "homematicip.write_setting"
 TURN_ON_FOR_ACTION = "homematicip.turn_on_for"
+_CUSTOM_ACTIONS = (READ_SETTINGS_ACTION, SEND_MESSAGE_ACTION, WRITE_SETTING_ACTION)
 # The text of a QR code, as Label::parse() in pairing.cpp reads it: 4 characters, "SG", 24 hexadecimal digits, "DLK"
 # and 32 hexadecimal digits. More may follow.
 _CODE_PATTERN = re.compile(rb".{4}SG[0-9A-Fa-f]{24}DLK[0-9A-Fa-f]{32}", re.DOTALL)
+# A command as the log shows it: the type with any flags, a number, and up to 7 bytes, as Device::send_message() reads it
+_COMMAND_PATTERN = re.compile(r"[048Cc]6[0-9A-Fa-f]{2}([0-9A-Fa-f]{2}){1,7}")
 # Each model has a kind, which the entities check, a type, which the log shows when a device asks to be paired, a channel
 # that reports its state, and the number of buttons that it can be linked with. The next channel takes the commands,
 # except for a valve actuator, which has a valve in each of its first 8 channels. The verbose log shows what a device
@@ -186,17 +197,22 @@ class HomematicIPData:
 _get_data = core_data_accessor(DOMAIN, HomematicIPData)
 
 
-def get_setting(device: cg.MockObj, key: str) -> cg.MockObj:
-    """Return a setting of a device, and create it for the first who needs it."""
+def _create_setting(name: str, device: cg.MockObj, *args: int) -> cg.MockObj:
     settings = _get_data().settings
-    name = f"{device}_{key}_setting"
     if name not in settings:
-        preferences.reserve_preferences(1, 10, in_flash=True)
         cg.add_define("USE_HOMEMATICIP_SETTINGS")
         settings[name] = cg.new_Pvariable(
-            cg.unique_global_id(name, Setting), device, *SETTINGS[key]
+            cg.unique_global_id(name, Setting), device, *args
         )
     return settings[name]
+
+
+def get_setting(device: cg.MockObj, key: str) -> cg.MockObj:
+    """Return a setting of a device, and create it for the first who needs it."""
+    name = f"{device}_{key}_setting"
+    if name not in _get_data().settings:
+        preferences.reserve_preferences(1, 10, in_flash=True)
+    return _create_setting(name, device, *SETTINGS[key])
 
 
 def _validate_unique(devices: list[ConfigType]) -> list[ConfigType]:
@@ -272,6 +288,15 @@ def _validate_code(value: object) -> str:
     return value
 
 
+def _validate_command(value: object) -> str:
+    # YAML reads digits without quotes as a number
+    if not isinstance(value, str) or not _COMMAND_PATTERN.fullmatch(value):
+        raise cv.Invalid(
+            'Not a command as the log shows it, in quotes, such as "86090201c8". It starts with 86 and has 6 to 18 characters without spaces'
+        )
+    return value
+
+
 def _final_validate(config: ConfigType) -> None:
     interface = config[CONF_PACKET_INTERFACE]
     layers = (CONF_ADDRESSING, *(kind.key for kind in STACK_ORDER))
@@ -300,6 +325,15 @@ def _final_validate(config: ConfigType) -> None:
         ):
             raise cv.Invalid(
                 f"'{TURN_ON_FOR_ACTION}' needs a relay switch or a light for the same device",
+                path=[cv.ROOT_CONFIG_PATH, *path],
+            )
+        if (
+            tail[0] in _CUSTOM_ACTIONS
+            and tail[1:] == [CONF_ID]
+            and fv.get_declaring_config(id_)[CONF_MODEL] != CONF_CUSTOM
+        ):
+            raise cv.Invalid(
+                f"'{tail[0]}' needs a device of model '{CONF_CUSTOM}', as others have entities for what they can do",
                 path=[cv.ROOT_CONFIG_PATH, *path],
             )
         if tail not in ([PAIR_ACTION, CONF_ID], [UNPAIR_ACTION, CONF_ID]):
@@ -403,3 +437,88 @@ automation.register_apply_action(
     ),
     automation.ApplyCall("turn_on_for({})", ((CONF_DURATION, cg.uint32),)),
 )
+
+automation.register_apply_action(
+    SEND_MESSAGE_ACTION,
+    cv.Schema(
+        {
+            cv.GenerateID(): cv.use_id(Device),
+            cv.Required(CONF_MESSAGE): cv.templatable(_validate_command),
+        }
+    ),
+    automation.ApplyCall("send_message({})", ((CONF_MESSAGE, cg.std_string),)),
+)
+
+_SETTINGS_SCHEMA = cv.Schema(
+    {
+        cv.GenerateID(): cv.use_id(Device),
+        cv.Required(CONF_CHANNEL): cv.templatable(cv.uint8_t),
+        cv.Required(CONF_LIST): cv.templatable(cv.uint8_t),
+    }
+)
+_read_settings_builder = automation.apply_action_builder(
+    READ_SETTINGS_ACTION,
+    _SETTINGS_SCHEMA,
+    automation.ApplyCall(
+        "read_settings({}, {})", ((CONF_CHANNEL, cg.uint8), (CONF_LIST, cg.uint8))
+    ),
+)
+
+
+@automation.register_action(
+    READ_SETTINGS_ACTION, automation.ApplyAction, _SETTINGS_SCHEMA, synchronous=True
+)
+async def read_settings_to_code(*args: Any, **kwargs: Any) -> MockObj:
+    cg.add_define("USE_HOMEMATICIP_SETTINGS")
+    return await _read_settings_builder(*args, **kwargs)
+
+
+def _validate_setting(config: ConfigType) -> ConfigType:
+    size = config[CONF_SIZE]
+    if isinstance(size, Lambda):
+        return config
+    value = config[CONF_VALUE]
+    if not isinstance(value, Lambda) and value >= 1 << 8 * size:
+        raise cv.Invalid(f"{value} does not fit into {size} byte(s)", path=[CONF_VALUE])
+    index = config[CONF_INDEX]
+    if not isinstance(index, Lambda) and index + size > 256:
+        raise cv.Invalid("The last byte would be after index 255", path=[CONF_INDEX])
+    return config
+
+
+_WRITE_SETTING_SCHEMA = cv.All(
+    _SETTINGS_SCHEMA.extend(
+        {
+            cv.Required(CONF_INDEX): cv.templatable(cv.uint8_t),
+            cv.Required(CONF_VALUE): cv.templatable(cv.uint16_t),
+            cv.Optional(CONF_SIZE, default=1): cv.templatable(cv.int_range(1, 2)),
+        }
+    ),
+    _validate_setting,
+)
+_write_setting_builder = automation.apply_action_builder(
+    WRITE_SETTING_ACTION,
+    _WRITE_SETTING_SCHEMA,
+    automation.ApplyCall(
+        "write_setting({}, {}, {}, {}, {})",
+        tuple(
+            (key, cg.uint32)
+            for key in (CONF_CHANNEL, CONF_LIST, CONF_INDEX, CONF_VALUE, CONF_SIZE)
+        ),
+    ),
+)
+
+
+@automation.register_action(
+    WRITE_SETTING_ACTION,
+    automation.ApplyAction,
+    _WRITE_SETTING_SCHEMA,
+    synchronous=True,
+)
+async def write_setting_to_code(
+    config: ConfigType, *args: Any, **kwargs: Any
+) -> MockObj:
+    device = await cg.get_variable(config[CONF_ID])
+    # Each call sets its place
+    _create_setting(f"{device}_written_setting", device, 0, 0, 0, 1)
+    return await _write_setting_builder(config, *args, **kwargs)

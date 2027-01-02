@@ -91,6 +91,10 @@ class Setting final {
     this->stored_ = {.wanted = value, .initial = value, .is_set = true, .is_pending = true};
   }
   void set(uint16_t value);
+#ifdef USE_HOMEMATICIP_CUSTOM
+  /// For a custom device, of which nobody knows yet where its settings are. Sent once, and not kept in flash.
+  void write(uint8_t channel, uint8_t list, uint8_t index, uint8_t size, uint16_t value);
+#endif
   void set_running_time(float seconds) { this->set(RUNNING_TIME_100_MS + lroundf(seconds * 10)); }
   /// For a running time without an initial value. A calibration replaces it, so the device is then asked for it, and
   /// also after each start and reset, as the hub can have missed one. Returns false, as no command waits for this.
@@ -123,7 +127,7 @@ class Setting final {
 
   Device *const device_;
   Setting *next_{nullptr};
-  const uint8_t channel_, list_, index_, size_;
+  uint8_t channel_, list_, index_, size_;
   Stored stored_{};
   bool is_new_{false};    // Set since the start
   bool was_read_{false};  // Since the start, a calibration or a reset
@@ -154,6 +158,9 @@ class Device final {
     this->is_interrupted_ = false;
     this->failures_ = 0;  // A new command gets all attempts
     this->command_ = command;
+#ifdef USE_HOMEMATICIP_CUSTOM
+    this->is_command_sent_ = false;
+#endif
     this->request_(Task::TASK_COMMAND);
   }
   void request_status() { this->request_(Task::TASK_STATUS); }
@@ -168,6 +175,16 @@ class Device final {
   template<size_t N> void send_command(const uint8_t (&command)[N]) {
     this->send_command(Command(StaticVector<uint8_t, N>(std::begin(command), std::end(command))));  // It has to fit
   }
+#ifdef USE_HOMEMATICIP_CUSTOM
+  /// Sends a command that the log showed, such as 86090201c8, with a new number in place of the 09. Others are refused,
+  /// so that nobody changes the memory of a device by mistake. If the answer is lost, it is sent again and can have its
+  /// effect twice.
+  void send_message(const std::string &message);
+#ifdef USE_HOMEMATICIP_SETTINGS
+  /// Changes the memory of the device. The next one has to wait until the device confirmed it.
+  void write_setting(uint32_t channel, uint32_t list, uint32_t index, uint32_t value, uint32_t size);
+#endif
+#endif
 #ifdef USE_HOMEMATICIP_LEVELS
   /// For a device that controls something with each of its first 8 channels. Replaces only a level for the same channel
   /// that was not sent yet. With a duration, as encode_duration() returns it, the device goes back to 0 after that
@@ -233,6 +250,11 @@ class Device final {
     while (setting != nullptr && !setting->stored_.is_pending)
       setting = setting->next_;
     return setting;
+  }
+  void drop_settings_() {
+    for (Setting *setting = this->first_setting_(); setting != nullptr; setting = setting->next_)
+      setting->stored_.is_pending = false;
+    this->unrequest_(Task::TASK_SETTING);
   }
   bool publish_(std::span<const uint8_t> message, bool is_answer);
   void publish_contact_(bool connected, float rssi, [[maybe_unused]] uint32_t now) {
@@ -363,6 +385,9 @@ class Device final {
 #ifdef USE_HOMEMATICIP_UNPAIR
   bool unpairing_{false};  // Until it is paired again, as it may miss the end
   bool unpaired_{false};   // It seems to have forgotten the key
+#endif
+#ifdef USE_HOMEMATICIP_CUSTOM
+  bool is_command_sent_{false};  // At least once
 #endif
   bool is_interrupted_{false};  // The answer to the last message may still come
   uint8_t failures_{0};         // In sends, so that the frames of an interrupted exchange count as well

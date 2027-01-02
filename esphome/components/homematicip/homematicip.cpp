@@ -117,6 +117,8 @@ Setting::Setting(Device *device, uint8_t channel, uint8_t list, uint8_t index, u
 #endif
 
 void Setting::setup_() {
+  if (this->device_->is_custom_())
+    return;  // An experiment must not wear out the flash
   uint32_t hash = fnv1a_hash_extend(SETTING_PREF_HASH, this->device_->address_);
   for (const uint8_t part : {this->channel_, this->list_, this->index_})
     hash = fnv1a_hash_extend(hash, part);
@@ -152,6 +154,17 @@ void Setting::set(uint16_t value) {
   this->device_->request_(Task::TASK_SETTING);
 }
 
+#ifdef USE_HOMEMATICIP_CUSTOM
+void Setting::write(uint8_t channel, uint8_t list, uint8_t index, uint8_t size, uint16_t value) {
+  this->channel_ = channel;
+  this->list_ = list;
+  this->index_ = index;
+  this->size_ = size;
+  this->stored_ = {.wanted = value, .is_pending = true};
+  this->device_->request_(Task::TASK_SETTING);
+}
+#endif
+
 #ifdef USE_HOMEMATICIP_SETTINGS
 bool Setting::read_if_needed(const Status &status) {
   static constexpr uint8_t VALUE_TYPE_CALIBRATED = 13;
@@ -175,8 +188,8 @@ bool Setting::read_if_needed(const Status &status) {
 }
 
 void Setting::read_(std::span<const uint8_t> pairs) {
-  if (this->stored_.is_pending)
-    return;
+  if (this->stored_.is_pending || this->device_->is_custom_())
+    return;  // Of a custom device, only the log shows them
   this->was_read_ = true;
   uint16_t value = 0;
   uint8_t size = 0;
@@ -233,6 +246,40 @@ void Device::turn_on_for(uint32_t duration_ms) {
   duration_ms = std::clamp<uint32_t>(duration_ms, 1000, 24 * 60 * 60 * 1000);
   this->send_command(make_level_command(this->command_channel(), LEVEL_ON, encode_duration(duration_ms)));
 }
+
+#ifdef USE_HOMEMATICIP_CUSTOM
+void Device::send_message(const std::string &message) {
+  static constexpr size_t COMMAND_OFFSET = 2;  // After the type and the number
+  std::array<uint8_t, COMMAND_OFFSET + MAX_COMMAND_SIZE> data;
+  const size_t size = message.size() / 2;
+  if (message.size() % 2 != 0 || size <= COMMAND_OFFSET || size > data.size() ||
+      !parse_hex(message, data.data(), size) || (data[0] & TYPE_MASK) != TYPE_COMMAND) {
+    ESP_LOGE(TAG, "Only a command can be sent, as the log shows it, such as 86090201c8");
+    return;
+  }
+  if (!this->command_.empty() && !this->is_command_sent_) {
+    ESP_LOGW(TAG, "This command replaces the last one, which was not sent yet");
+  }
+  this->send_command(Command(data.begin() + COMMAND_OFFSET, data.begin() + size));
+}
+
+#ifdef USE_HOMEMATICIP_SETTINGS
+void Device::write_setting(uint32_t channel, uint32_t list, uint32_t index, uint32_t value, uint32_t size) {
+  Setting *const setting = this->settings_;
+  if (setting == nullptr || !this->is_custom_())
+    return;  // Only the action creates it, and the first one of a known model is another setting
+  // A lambda can return anything, and the wrong setting must not be changed
+  if (channel > UINT8_MAX || list > UINT8_MAX || size < 1 || size > 2 || index > UINT8_MAX + 1 - size ||
+      value >> 8 * size != 0) {
+    ESP_LOGE(TAG, "The setting was not written, as a number is out of range");
+  } else if (setting->stored_.is_pending) {
+    ESP_LOGW(TAG, "The setting was not written, as the last one is not finished yet");
+  } else {
+    setting->write(channel, list, index, size, value);
+  }
+}
+#endif
+#endif
 
 void Device::forget_timed_command_() {
   if (this->command_.size() != MAX_COMMAND_SIZE || this->command_[0] != COMMAND_SET_LEVEL)
@@ -417,6 +464,9 @@ Frame HomematicIP::make_task_(Device &device, Task task) {
 #endif
   } else if (task == Task::TASK_COMMAND) {
     device.take_level_();
+#ifdef USE_HOMEMATICIP_CUSTOM
+    device.is_command_sent_ = true;
+#endif
     message = {ANSWER_REQUESTED | TYPE_COMMAND, ++device.sequence_};
     for (const uint8_t byte : device.command_)
       message.push_back(byte);
@@ -587,6 +637,11 @@ bool HomematicIP::drop_requests_(Device &device) {
   if (this->exchange_.device == &device)
     this->release_exchange_(false);  // A command may wait for its end
   const bool has_command = !device.command_.empty() || device.is_requested_(Task::TASK_COMMAND);
+  if (device.is_custom_() && (device.pending_setting_() != nullptr || device.is_requested_(Task::TASK_READ))) {
+    ESP_LOGW(TAG, "Device %" PRIu32 ": it was unpaired, so a setting may not have been read or written",
+             this->number_(device));
+    device.drop_settings_();
+  }
   device.requested_ = 0;
   device.is_interrupted_ = false;
   device.drop_levels_();
@@ -697,6 +752,10 @@ void HomematicIP::handle_message_(Device &device, const Frame &frame, float rssi
     }
     if (this->exchange_.device == &device)  // It did not fail, but was interrupted
       this->release_exchange_(!is_answer_task(this->exchange_.task));
+    if (device.is_custom_() && device.is_requested_(Task::TASK_SETTING)) {
+      ESP_LOGW(TAG, "Device %" PRIu32 ": the setting was not written, as it was just paired", this->number_(device));
+      device.drop_settings_();
+    }
     device.failures_ = 0;  // What was requested meanwhile can be sent now
     device.verified_ = false;
   }
@@ -1029,10 +1088,17 @@ void HomematicIP::give_up_exchange_(uint32_t now) {
     device.request_links_();
 #endif
   }
-  if (!device.is_requested_(Task::TASK_COMMAND))
-    device.drop_levels_();  // They must not come much later
   // It acknowledged the last request, but its answer did not come, or showed that nothing had changed
   const bool has_received = this->exchange_.step == Step::STEP_ANSWER;
+  if (device.is_custom_() && device.pending_setting_() != nullptr) {
+    // Nobody expects that an experiment is carried out much later, and another try could go on forever. If only the
+    // last answer was lost, the device has stored it.
+    ESP_LOGW(TAG, "Device %" PRIu32 ": a request failed, so the setting may not have been written",
+             this->number_(device));
+    device.drop_settings_();
+  }
+  if (!device.is_requested_(Task::TASK_COMMAND))
+    device.drop_levels_();  // They must not come much later
   if (!has_received)
     device.publish_contact_(false, NAN, now);
   this->report_failure_(
@@ -1084,6 +1150,14 @@ bool HomematicIP::start_exchange_(uint32_t now) {
     const bool has_airtime = this->can_request_(reserved_ms) ||
                              (is_answer_task(task) && this->answer_airtime_.used() < RESERVED_FOR_ANSWERS_MS);
     if (!has_airtime || !this->has_counter_()) {
+      if (device->is_custom_() &&
+          (device->is_requested_(Task::TASK_SETTING) || device->is_requested_(Task::TASK_READ))) {
+        ESP_LOGW(TAG,
+                 "Device %" PRIu32
+                 ": the time is missing or the airtime used up, so a setting may not have been read or written",
+                 this->number_(*device));
+        device->drop_settings_();
+      }
       // The rest would come too late
       device->requested_ &= static_cast<uint8_t>(Task::TASK_SETTING) | static_cast<uint8_t>(Task::TASK_LINK);
       device->request_(Task::TASK_STATUS);
