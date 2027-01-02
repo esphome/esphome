@@ -91,6 +91,10 @@ class Setting final {
     this->stored_ = {.wanted = value, .initial = value, .is_set = true, .is_pending = true};
   }
   void set(uint16_t value);
+#ifdef USE_HOMEMATICIP_CUSTOM
+  /// For a custom device, of which nobody knows yet where its settings are. Sent once, and not kept in flash.
+  void write(uint8_t channel, uint8_t list, uint8_t index, uint8_t size, uint16_t value);
+#endif
   void set_running_time(float seconds) { this->set(RUNNING_TIME_100_MS + lroundf(seconds * 10)); }
   /// For a running time without an initial value. A calibration replaces it, so the device is then asked for it, and
   /// also after each start and reset, as the hub can have missed one. Returns false, as no command waits for this.
@@ -123,7 +127,7 @@ class Setting final {
 
   Device *const device_;
   Setting *next_{nullptr};
-  const uint8_t channel_, list_, index_, size_;
+  uint8_t channel_, list_, index_, size_;
   Stored stored_{};
   bool is_new_{false};    // Set since the start
   bool was_read_{false};  // Since the start, a calibration or a reset
@@ -173,6 +177,11 @@ class Device final {
   /// so that nobody changes the memory of a device by mistake. If the answer is lost, it is sent again and can have its
   /// effect twice.
   void send_message(const std::string &message);
+#ifdef USE_HOMEMATICIP_SETTINGS
+  /// Changes the memory of the device. The next one has to wait until the device confirmed it, and they count as
+  /// commands for the limit, as an automation that got stuck would wear out the memory.
+  void write_setting(uint32_t channel, uint32_t list, uint32_t index, uint32_t value, uint32_t size);
+#endif
 #endif
 #ifdef USE_HOMEMATICIP_LEVELS
   /// For a device that controls something with each of its first 8 channels. Replaces only a level for the same channel

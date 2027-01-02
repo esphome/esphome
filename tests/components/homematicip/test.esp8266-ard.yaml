@@ -36,6 +36,23 @@ button:
       - homematicip.send_message:
           id: homematicip_custom_2
           message: !lambda return "860902040000000000";
+      - homematicip.read_settings:
+          id: homematicip_custom
+          channel: 3
+          list: 1
+      - homematicip.write_setting:
+          id: homematicip_custom
+          channel: 3
+          list: 1
+          index: 0x91
+          value: 1
+      - homematicip.write_setting:
+          id: homematicip_custom
+          channel: !lambda return 3;
+          list: 1
+          index: 0x9D
+          value: 0x40B0
+          size: 2
 
 event:
   - platform: homematicip

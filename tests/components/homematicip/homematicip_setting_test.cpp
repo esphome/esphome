@@ -462,6 +462,80 @@ TEST_F(SettingTest, AnotherMessageDoesNotConfirmASetting) {
   EXPECT_EQ(this->memory_.memory[this->lock_address_], 1);
 }
 
+class CustomSettingTest : public SettingTest {
+ protected:
+  void create() override {
+    this->radio_.devices = {&this->memory_};
+    this->device_ = std::make_unique<Device>(DEVICE, ANY_TYPE, 3);
+    this->written_ = std::make_unique<Setting>(this->device_.get(), 0, 0, 0, 1);  // As the action creates it
+    this->hub_->register_device(this->device_.get());
+  }
+  std::unique_ptr<Setting> written_;
+};
+
+TEST_F(CustomSettingTest, WritesOneAfterTheOther) {
+  this->pair_();
+  EXPECT_EQ(this->memory_.stored, 0);
+  this->device_->write_setting(3, 1, 0x91, 2, 1);
+  this->device_->write_setting(4, 1, 0x91, 2, 1);  // Too early
+  this->run_(3000);
+  this->device_->write_setting(3, 1, 0x9D, 0x40B0, 2);
+  this->run_(3000);
+  EXPECT_EQ(this->memory_.memory,
+            (std::map<std::array<uint8_t, 3>, uint8_t>{{{3, 1, 0x91}, 2}, {{3, 1, 0x9D}, 0x40}, {{3, 1, 0x9E}, 0xB0}}));
+  EXPECT_EQ(this->memory_.stored, 2);
+}
+
+TEST_F(CustomSettingTest, WritesNothingWithAWrongNumber) {
+  this->pair_();
+  this->device_->write_setting(256, 1, 0x91, 2, 1);
+  this->device_->write_setting(3, 256, 0x91, 2, 1);
+  this->device_->write_setting(3, 1, 256, 2, 1);
+  this->device_->write_setting(3, 1, 255, 2, 2);
+  this->device_->write_setting(3, 1, 0x91, 256, 1);
+  this->device_->write_setting(3, 1, 0x91, 2, 0);
+  this->device_->write_setting(3, 1, 0x91, 2, 3);
+  this->run_(3000);
+  EXPECT_TRUE(this->memory_.memory.empty());
+  this->device_->write_setting(3, 1, 255, 255, 1);
+  this->run_(3000);
+  EXPECT_EQ(this->memory_.memory.size(), 1u);
+}
+
+// It would wear out the memory of the device
+TEST_F(CustomSettingTest, AnAutomationThatGotStuckWritesOnlySome) {
+  this->pair_();
+  for (int i = 0; i < 20; i++) {
+    this->device_->write_setting(3, 1, 0x91, i, 1);
+    this->run_(1000);
+  }
+  EXPECT_LE(this->memory_.stored, 11);
+  EXPECT_GE(this->memory_.stored, 9);
+}
+
+TEST_F(CustomSettingTest, WritesNothingLater) {
+  this->pair_();
+  this->memory_.set_reach(false);
+  this->device_->write_setting(3, 1, 0x91, 2, 1);
+  this->run_(60000);
+  this->memory_.set_reach(true);
+  this->memory_.report_status();
+  this->run_(10000);
+  EXPECT_EQ(this->memory_.stored, 0);
+  this->device_->write_setting(3, 1, 0x91, 3, 1);
+  this->run_(3000);
+  EXPECT_EQ(this->memory_.stored, 1);
+  // Nor after a restart or a reset, also if it was read since
+  this->device_->read_settings(3, 1);
+  this->run_(3000);
+  EXPECT_EQ(this->memory_.reads, 1);
+  this->pair_again_();
+  this->run_(3000);
+  this->restart_();
+  this->run_(10000);
+  EXPECT_EQ(this->memory_.stored, 1);
+}
+
 class TwoDevicesSettingTest : public SettingTest {
  protected:
   void create() override {

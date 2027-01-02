@@ -117,6 +117,8 @@ Setting::Setting(Device *device, uint8_t channel, uint8_t list, uint8_t index, u
 #endif
 
 void Setting::setup_() {
+  if (this->device_->is_custom_())
+    return;  // Nobody wants an experiment again after a restart
   uint32_t hash = fnv1a_hash_extend(SETTING_PREF_HASH, this->device_->address_);
   for (const uint8_t part : {this->channel_, this->list_, this->index_})
     hash = fnv1a_hash_extend(hash, part);
@@ -152,6 +154,17 @@ void Setting::set(uint16_t value) {
   this->device_->request_(Task::TASK_SETTING);
 }
 
+#ifdef USE_HOMEMATICIP_CUSTOM
+void Setting::write(uint8_t channel, uint8_t list, uint8_t index, uint8_t size, uint16_t value) {
+  this->channel_ = channel;
+  this->list_ = list;
+  this->index_ = index;
+  this->size_ = size;
+  this->stored_ = {.wanted = value, .is_pending = true};
+  this->device_->request_(Task::TASK_SETTING);
+}
+#endif
+
 #ifdef USE_HOMEMATICIP_SETTINGS
 bool Setting::read_if_needed(const Status &status) {
   static constexpr uint8_t VALUE_TYPE_CALIBRATED = 13;
@@ -175,8 +188,8 @@ bool Setting::read_if_needed(const Status &status) {
 }
 
 void Setting::read_(std::span<const uint8_t> pairs) {
-  if (this->stored_.is_pending)
-    return;
+  if (this->stored_.is_pending || this->device_->is_custom_())
+    return;  // Of a custom device, only the log shows them
   this->was_read_ = true;
   uint16_t value = 0;
   uint8_t size = 0;
@@ -249,6 +262,26 @@ void Device::send_message(const std::string &message) {
   }
   this->send_command(Command(data.begin() + COMMAND_OFFSET, data.begin() + size));
 }
+
+#ifdef USE_HOMEMATICIP_SETTINGS
+void Device::write_setting(uint32_t channel, uint32_t list, uint32_t index, uint32_t value, uint32_t size) {
+  Setting *const setting = this->settings_;
+  if (setting == nullptr)
+    return;  // Only the action creates it
+  // A lambda can return anything, and the wrong setting must not be changed
+  if (channel > UINT8_MAX || list > UINT8_MAX || size < 1 || size > 2 || index > UINT8_MAX + 1 - size ||
+      value >> 8 * size != 0) {
+    ESP_LOGE(TAG, "The setting was not written, as a number is too high");
+  } else if (setting->stored_.is_pending) {
+    ESP_LOGW(TAG, "The setting was not written, as the last one is not finished yet");
+  } else if (const uint32_t now = millis(); !this->limit_.allows(now)) {
+    ESP_LOGW(TAG, "The setting was not written, as there were too many commands. Try again in some minutes");
+  } else {
+    this->limit_.add(CommandLimit::COST_MS);
+    setting->write(channel, list, index, size, value);
+  }
+}
+#endif
 #endif
 
 void Device::forget_timed_command_() {
@@ -1034,6 +1067,8 @@ void HomematicIP::give_up_exchange_(uint32_t now) {
   if (this->exchange_.task == Task::TASK_STATUS)
     device.unrequest_(Task::TASK_STATUS);  // Of its other channels
   device.failures_ = 0;
+  if (Setting *const setting = device.first_setting_(); setting != nullptr && device.is_custom_())
+    setting->stored_.is_pending = false;  // Nobody expects that an experiment is carried out much later
   // Someone could have recorded its answer, to send it much later
   device.challenge_ = 0;
   if (!device.is_requested_(Task::TASK_ANSWER))  // Else a message came meanwhile

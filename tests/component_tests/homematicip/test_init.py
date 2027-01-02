@@ -516,27 +516,49 @@ def test_turning_on_for_some_time_needs_a_relay_switch_or_light(
 
 
 @pytest.mark.parametrize(
+    ("extra", "match"),
+    [
+        ({"value": 256}, "does not fit into 1 byte"),
+        ({"index": 255, "value": 1, "size": 2}, "after index 255"),
+        ({"value": 1, "size": 3}, "at most 2"),
+        ({"channel": 256, "value": 1}, "at most 255"),
+    ],
+)
+def test_a_wrong_setting_is_refused(extra: ConfigType, match: str) -> None:
+    schema = ACTION_REGISTRY[homematicip.WRITE_SETTING_ACTION].schema
+    config = {"id": "custom", "channel": 3, "list": 1, "index": 0x91, **extra}
+    with pytest.raises(cv.Invalid, match=match):
+        schema(config)
+
+
+@pytest.mark.parametrize(
+    "action",
+    [
+        homematicip.READ_SETTINGS_ACTION,
+        homematicip.SEND_MESSAGE_ACTION,
+        homematicip.WRITE_SETTING_ACTION,
+    ],
+)
+@pytest.mark.parametrize(
     ("model", "expectation"),
     [
         ("custom", contextlib.nullcontext()),
         (MODEL, pytest.raises(cv.Invalid, match="needs a device of model 'custom'")),
     ],
 )
-def test_sending_a_message_needs_a_custom_device(
+def test_an_experiment_needs_a_custom_device(
     set_full_config: SetFullConfig,
+    action: str,
     model: str,
     expectation: contextlib.AbstractContextManager[Any],
 ) -> None:
     id_ = ID("any", is_declaration=True)
     hub = {**HUB, "devices": [{"id": id_, "number": 1, "model": model}]}
-    action = {
-        homematicip.SEND_MESSAGE_ACTION: {"id": ID("any"), "message": "86090201c8"}
-    }
     set_full_config(
         {
             "packet_interface": [LINK],
             "homematicip": hub,
-            "button": [{"on_press": {"then": [action]}}],
+            "button": [{"on_press": {"then": [{action: {"id": ID("any")}}]}}],
         },
         declare_ids=[(id_, ["homematicip", "devices", 0, "id"])],
     )
@@ -791,6 +813,17 @@ def test_a_custom_device_gets_commands(test_main: str) -> None:
         'homematicip_custom->send_message(progmem_string(ESPHOME_F("86090204c8")));'
         in test_main
     )
+
+
+def test_the_settings_of_a_custom_device_can_be_read_and_written(
+    test_main: str,
+) -> None:
+    expected = (
+        "homematicip_custom->read_settings(3, 1);",
+        "homematicip_custom->write_setting(3, 1, 145, 1, 1);",
+        "homematicip::Setting(homematicip_custom, 0, 0, 0, 1);",
+    )
+    assert [code for code in expected if code not in test_main] == []
 
 
 def test_the_sensors_get_the_meter_and_the_signal(test_main: str) -> None:
