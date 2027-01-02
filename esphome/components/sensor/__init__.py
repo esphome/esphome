@@ -1476,29 +1476,11 @@ async def rh_correction_filter_to_code(config: ConfigType, filter_id: ID) -> Moc
     return cg.new_Pvariable(filter_id, offset, sensor, config[CONF_USE_FAHRENHEIT])
 
 
-def _mean(xs):
-    return sum(xs) / len(xs)
+def fit_linear(x: list[float], y: list[float]) -> tuple[float, float]:
+    """Return slope and bias of the least squares line through the points."""
+    from statistics import linear_regression
 
-
-def _std(x):
-    return math.sqrt(sum((x_ - _mean(x)) ** 2 for x_ in x) / (len(x) - 1))
-
-
-def _correlation_coeff(x, y):
-    m_x, m_y = _mean(x), _mean(y)
-    s_xy = sum((x_ - m_x) * (y_ - m_y) for x_, y_ in zip(x, y, strict=True))
-    s_sq_x = sum((x_ - m_x) ** 2 for x_ in x)
-    s_sq_y = sum((y_ - m_y) ** 2 for y_ in y)
-    return s_xy / math.sqrt(s_sq_x * s_sq_y)
-
-
-def fit_linear(x, y):
-    assert len(x) == len(y)
-    m_x, m_y = _mean(x), _mean(y)
-    r = _correlation_coeff(x, y)
-    k = r * (_std(y) / _std(x))
-    b = m_y - k * m_x
-    return k, b
+    return tuple(linear_regression(x, y))
 
 
 def map_linear(x, y):
