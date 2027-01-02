@@ -369,8 +369,7 @@ def finalize_entity_strings(var: MockObj, config: ConfigType) -> None:
         expr = var.set_fallback_info_(MockObj(f"&{info}"))
     # A constant record needs the name and the address of the device
     elif not name or (device is not None and address is None):
-        if device is not None:
-            add(var.set_device_(device))
+        add(var.set_device_(device))
         expr = var.configure_entity_(
             RawExpression(f"ESPHOME_PSTR({cpp_string_escape(own_name)})"),
             0,  # hashed on the device
