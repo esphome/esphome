@@ -246,9 +246,10 @@ size_t I2SAudioSpeakerBase::play(const uint8_t *data, size_t length, TickType_t 
   size_t bytes_written = 0;
   if (this->is_running()) {
     std::shared_ptr<ring_buffer::RingBuffer> temp_ring_buffer = this->lock_ring_buffer_();
-    if (temp_ring_buffer != nullptr) {
+    if (temp_ring_buffer != nullptr && this->write_gate_.begin_write()) {
       // The weak_ptr locks successfully only while the speaker task owns the ring buffer, so it is safe to write
       bytes_written = temp_ring_buffer->write_without_replacement((void *) data, length, ticks_to_wait);
+      this->write_gate_.end_write();
     } else {
       // The task has ended but the main loop has not marked the speaker stopped yet; wait so a caller
       // that retries at once does not starve the loop
@@ -318,6 +319,8 @@ void I2SAudioSpeakerBase::stop_(bool wait_on_empty) {
   if (wait_on_empty) {
     xEventGroupSetBits(this->event_group_, SpeakerEventGroupBits::COMMAND_STOP_GRACEFULLY);
   } else {
+    // Writes are refused until the task has dropped what it held, then land as new audio
+    this->write_gate_.stop();
     xEventGroupSetBits(this->event_group_, SpeakerEventGroupBits::COMMAND_STOP);
   }
 }
@@ -496,6 +499,14 @@ void I2SAudioSpeakerBase::enter_idle_if_drained_(uint32_t pending_real_dma_buffe
   if (!this->pause_state_ && (pending_real_dma_buffers == 0) && !audio_source.has_buffered_data()) {
     xEventGroupSetBits(this->event_group_, SpeakerEventGroupBits::TASK_IDLE);
   }
+}
+
+bool I2SAudioSpeakerBase::close_if_drained_(const audio::RingBufferAudioSource &audio_source) {
+  // Checked after the close: a write that started before it is counted, one that ended left its data behind
+  if (this->write_gate_.close_when_no_writer() && !audio_source.has_buffered_data())
+    return true;
+  this->write_gate_.open();
+  return false;
 }
 
 void I2SAudioSpeakerBase::apply_software_volume_(uint8_t *data, size_t bytes_read) {

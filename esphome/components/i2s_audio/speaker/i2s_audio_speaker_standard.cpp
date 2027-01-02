@@ -143,6 +143,9 @@ void I2SAudioSpeaker::run_speaker_task() {
 
     if (audio_source != nullptr) {
       // audio_source is nullptr if the ring buffer fails to allocate
+      // A stop before this start exits the task anyway; one during it is kept
+      this->write_gate_.forget_stops();
+      this->write_gate_.open();
       this->set_ring_buffer_(temp_ring_buffer);
       successful_setup = true;
     }
@@ -204,7 +207,8 @@ void I2SAudioSpeaker::run_speaker_task() {
     // Main speaker task loop. Continues while:
     // - Paused, OR
     // - No timeout configured, OR
-    // - Timeout hasn't elapsed since last data
+    // - Timeout hasn't elapsed since last data, OR
+    // - play() is adding audio or some is still buffered
     //
     // Always-fill model: every iteration writes exactly one DMA buffer's worth, mixing real audio
     // and silence padding as needed. The blocking ``i2s_channel_write`` paces the loop at the DMA
@@ -214,7 +218,7 @@ void I2SAudioSpeaker::run_speaker_task() {
     // the same blocking ``i2s_channel_write`` provides natural pacing (one buffer per ~DMA_BUFFER_DURATION_MS),
     // so the lockstep invariant is preserved without burning CPU.
     while (this->pause_state_ || !this->timeout_.has_value() ||
-           (millis() - last_data_received_time) <= this->timeout_.value()) {
+           (millis() - last_data_received_time) <= this->timeout_.value() || !this->close_if_drained_(*audio_source)) {
       uint32_t event_group_bits = xEventGroupGetBits(this->event_group_);
 
       if (event_group_bits & SpeakerEventGroupBits::COMMAND_STOP) {
@@ -279,12 +283,9 @@ void I2SAudioSpeaker::run_speaker_task() {
         continue;
       }
 
-      // Graceful stop: exit only after the source's exposed chunk is drained, the underlying ring
-      // buffer has nothing left to hand over, and every real-audio buffer we submitted has been
-      // confirmed played. ``has_buffered_data()`` returns bytes still sitting in the ring buffer
-      // awaiting fill().
-      if (stop_gracefully && audio_source->available() == 0 && !this->has_buffered_data() &&
-          pending_real_buffers == 0) {
+      // Graceful stop: exit only after every real-audio buffer we submitted has been confirmed played
+      // and the gate closes with nothing buffered, so a write racing the stop is played or refused
+      if (stop_gracefully && pending_real_buffers == 0 && this->close_if_drained_(*audio_source)) {
         ESP_LOGV(TAG, "Exiting: graceful stop complete");
         break;
       }
@@ -412,6 +413,7 @@ void I2SAudioSpeaker::run_speaker_task() {
     }
   }
 
+  this->write_gate_.close();
   xEventGroupClearBits(this->event_group_, SpeakerEventGroupBits::TASK_IDLE);
   xEventGroupSetBits(this->event_group_, SpeakerEventGroupBits::TASK_STOPPING);
 

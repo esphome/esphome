@@ -26,6 +26,7 @@ static constexpr uint32_t SPDIF_DMA_EVENTS_PER_CALLBACK = 4;
 
 // Brief retry wait used by play() to catch short free-space windows during rapid track transitions.
 static constexpr uint32_t SPDIF_PLAY_RETRY_WAIT_MS = 5;
+static constexpr uint32_t SPDIF_STOP_DROP_WAIT_MS = 20;
 
 static constexpr size_t SPDIF_I2S_EVENT_QUEUE_COUNT = 2 * SPDIF_DMA_BUFFERS_COUNT;
 
@@ -106,7 +107,19 @@ size_t I2SAudioSpeakerSPDIF::play(const uint8_t *data, size_t length, TickType_t
   size_t bytes_written = 0;
   if (this->is_running() || task_active) {
     std::shared_ptr<ring_buffer::RingBuffer> temp_ring_buffer = this->lock_ring_buffer_();
-    if (temp_ring_buffer != nullptr) {
+    bool admitted = temp_ring_buffer != nullptr && this->write_gate_.begin_write();
+    // speaker.play writes once: wait for the task to drop what a stop held, a block or two. The pending stop is read
+    // before each try, so a drop that ends between them is still let in
+    for (uint32_t waited_ms = 0; !admitted && temp_ring_buffer != nullptr; waited_ms++) {
+      const bool stop_pending = this->write_gate_.stop_pending();
+      admitted = this->write_gate_.begin_write();
+      if (admitted || !stop_pending || waited_ms >= SPDIF_STOP_DROP_WAIT_MS)
+        break;
+      vTaskDelay(pdMS_TO_TICKS(1));
+      // The task may have ended and a new one started during the wait
+      temp_ring_buffer = this->lock_ring_buffer_();
+    }
+    if (admitted) {
       // In SPDIF mode, a tiny wait helps avoid transient 0-byte writes during short backpressure windows.
       TickType_t effective_ticks_to_wait = ticks_to_wait;
       if (effective_ticks_to_wait == 0) {
@@ -118,6 +131,7 @@ size_t I2SAudioSpeakerSPDIF::play(const uint8_t *data, size_t length, TickType_t
         bytes_written =
             temp_ring_buffer->write_without_replacement((void *) data, length, pdMS_TO_TICKS(SPDIF_PLAY_RETRY_WAIT_MS));
       }
+      this->write_gate_.end_write();
     } else {
       // No ring buffer while the task starts or after it ended; wait so callers do not spin
       vTaskDelay(ticks_to_wait);
@@ -165,6 +179,7 @@ void I2SAudioSpeakerSPDIF::run_speaker_task() {
     audio_source = audio::RingBufferAudioSource::create(temp_ring_buffer, bytes_to_fill_single_dma_buffer,
                                                         static_cast<uint8_t>(bytes_per_frame));
     if (audio_source != nullptr) {
+      this->write_gate_.open();
       this->set_ring_buffer_(temp_ring_buffer);
       successful_setup = true;
     }
@@ -232,9 +247,6 @@ void I2SAudioSpeakerSPDIF::run_speaker_task() {
 
     xEventGroupSetBits(this->event_group_, SpeakerEventGroupBits::TASK_RUNNING);
 
-    // Set by a stop until audio plays again, so a paused speaker stopped with audio held still times out
-    bool stopped = false;
-
     // SPDIF continuous mode: loop runs indefinitely, outputting silence when no audio data
     // to keep the receiver synced. Exits only via break (stream info change, silence timeout,
     // or a failed lockstep resync).
@@ -244,9 +256,7 @@ void I2SAudioSpeakerSPDIF::run_speaker_task() {
       if (event_group_bits & SpeakerEventGroupBits::COMMAND_STOP) {
         xEventGroupClearBits(this->event_group_, SpeakerEventGroupBits::COMMAND_STOP);
         // User-initiated stop. In SPDIF continuous mode, transition to silence output rather
-        // than tearing the task down.
-        this->spdif_silence_start_ = millis();
-        stopped = true;
+        // than tearing the task down, and drop the audio held at the stop.
         ESP_LOGV(TAG, "COMMAND_STOP received, continuing in silence mode");
       }
       if (event_group_bits & SpeakerEventGroupBits::COMMAND_STOP_GRACEFULLY) {
@@ -254,6 +264,16 @@ void I2SAudioSpeakerSPDIF::run_speaker_task() {
         // let the audio simply drain through the always-fill loop into the silence-timeout path.
         // The speaker keeps running, so it reports IDLE once drained, like a drain().
         xEventGroupClearBits(this->event_group_, SpeakerEventGroupBits::COMMAND_STOP_GRACEFULLY);
+      }
+      // A stop refuses writes; once running writes leave, everything buffered is from before it
+      uint32_t stop;
+      if (this->write_gate_.begin_drop(stop)) {
+        // Reported as played, so a mixer stops waiting for them
+        const uint32_t dropped = this->current_stream_info_.bytes_to_frames(audio_source->buffered_bytes());
+        audio_source->clear_buffered_data();
+        if (dropped > 0)
+          this->audio_output_callback_(dropped, esp_timer_get_time());
+        this->write_gate_.end_drop(stop);
       }
 
       if (this->audio_stream_info_ != this->current_stream_info_) {
@@ -347,7 +367,9 @@ void I2SAudioSpeakerSPDIF::run_speaker_task() {
 
       const bool idle = this->leave_idle_if_needed_(event_group_bits, *audio_source);
 
-      if (!this->pause_state_ && !idle) {
+      // Nothing is read while a stop waits for its drop, so a write blocked on a full buffer cannot slip old audio in
+      const bool drop_pending = this->write_gate_.stop_pending();
+      if (!this->pause_state_ && !idle && !drop_pending) {
         while (real_frames_in_block < SPDIF_BLOCK_SAMPLES) {
           if (audio_source->available() == 0) {
             size_t bytes_read = audio_source->fill(read_timeout_ticks);
@@ -421,11 +443,8 @@ void I2SAudioSpeakerSPDIF::run_speaker_task() {
       }
 
       // Silence-timeout tracking and graceful-stop reset. Audio held through a pause plays on resume, so the pause is
-      // not silence, unless a stop since the last audio means it won't play.
-      if (real_frames_in_block > 0) {
-        stopped = false;
-      }
-      if (this->pause_state_ && !stopped && audio_source->has_buffered_data()) {
+      // not silence. A stop drops what was held, so a paused speaker stopped still times out.
+      if (this->pause_state_ && audio_source->has_buffered_data()) {
         this->spdif_silence_start_ = 0;
       } else if (real_frames_in_block == 0) {
         if (this->spdif_silence_start_ == 0) {
@@ -434,7 +453,7 @@ void I2SAudioSpeakerSPDIF::run_speaker_task() {
 
         if (this->timeout_.has_value()) {
           const uint32_t silence_duration = millis() - this->spdif_silence_start_;
-          if (silence_duration >= this->timeout_.value()) {
+          if (silence_duration >= this->timeout_.value() && this->close_if_drained_(*audio_source)) {
             ESP_LOGV(TAG, "Silence timeout reached (%" PRIu32 "ms) - stopping speaker", silence_duration);
             break;
           }
@@ -449,6 +468,7 @@ void I2SAudioSpeakerSPDIF::run_speaker_task() {
     }
   }
 
+  this->write_gate_.close();
   xEventGroupClearBits(this->event_group_, SpeakerEventGroupBits::TASK_IDLE);
   xEventGroupSetBits(this->event_group_, SpeakerEventGroupBits::TASK_STOPPING);
 

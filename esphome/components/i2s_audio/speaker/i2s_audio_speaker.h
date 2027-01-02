@@ -3,6 +3,7 @@
 #ifdef USE_ESP32
 
 #include "../i2s_audio.h"
+#include "write_gate.h"
 
 #include <freertos/event_groups.h>
 #include <freertos/queue.h>
@@ -194,6 +195,11 @@ class I2SAudioSpeakerBase : public I2SAudioOut, public speaker::Speaker, public 
   /// @brief Sets TASK_IDLE once no real audio is queued for DMA and the source is empty. Speaker task only.
   void enter_idle_if_drained_(uint32_t pending_real_dma_buffers, const audio::RingBufferAudioSource &audio_source);
 
+  /// @brief Stops play() from adding audio unless a write is running or audio is still buffered. Speaker task only,
+  /// once its idle timeout has passed.
+  /// @return Whether the task may stop
+  bool close_if_drained_(const audio::RingBufferAudioSource &audio_source);
+
   /// @brief Apply software volume control by running the samples through the gain ramp. Called from the
   /// speaker task only.
   /// @param data Pointer to audio sample data (modified in place)
@@ -238,6 +244,8 @@ class I2SAudioSpeakerBase : public I2SAudioOut, public speaker::Speaker, public 
   // the DMA started before it was written
   std::atomic<uint8_t> dropped_event_{0};
   std::atomic<uint8_t> late_buffer_{0};
+  // play() writes only through this, so the task never stops on its timeout with audio it accepted
+  WriteGate write_gate_;
 
   // Smooths software gain changes. The main loop posts targets, the speaker task processes;
   // GainRamp's mailbox makes that safe. The main loop is the only poster.
