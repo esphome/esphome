@@ -523,6 +523,57 @@ TEST_F(HomematicIPTest, ACommandThatWaitsIsDroppedByTheFirstReport) {
   }
 }
 
+// The device then counts its reports from the start, so the number can be that of the last one before
+TEST_F(HomematicIPTest, ACommandThatWaitsIsDroppedByTheFirstReportAfterPairingAnew) {
+  for (const bool is_same : {false, true}) {
+    SCOPED_TRACE(is_same);
+    const uint8_t number = 7;
+    this->pair_();
+    this->radio_.is_polite = true;
+    this->switch_.sequence = number;
+    this->report_(this->switch_.status(), 3000);  // The last one before the reset
+    this->pair_again_();
+    this->wait_for_free_commands_();
+    for (int i = 0; i < 12; i++) {
+      this->relay_->control(i % 2 == 0);
+      this->run_(500);
+    }
+    ASSERT_FALSE(this->switch_.relay);
+    this->relay_->control(false);
+    this->switch_.sequence = is_same ? number : number + 1;
+    this->switch_.switch_by_hand(true);
+    this->run_(40000);
+    EXPECT_TRUE(this->switch_.relay);
+    this->run_(20000);
+  }
+}
+
+// Someone uses the switch right after it answered the command before
+TEST_F(HomematicIPTest, ADroppedCommandDoesNotBringBackTheOneBefore) {
+  this->pair_();
+  this->radio_.is_polite = true;
+  for (const int after : {0, 5, 10, 20, 40, 60, 80, 100, 150, 200}) {
+    SCOPED_TRACE(after);
+    this->wait_for_free_commands_();
+    for (int i = 0; i < 9; i++)
+      this->control_(i % 2 != 0, 500);
+    ASSERT_FALSE(this->switch_.relay);
+    this->relay_->control(true);
+    this->run_(15);
+    this->relay_->control(false);  // Waits
+    this->run_until_([this] { return this->relay_->state; });
+    this->run_(after);
+    this->switch_.switch_by_hand(false);
+    this->run_(2000);
+    ASSERT_FALSE(this->device_->has_waiting_command());
+    this->switch_.commands = 0;
+    this->device_->request_status();
+    this->run_(60000);
+    EXPECT_FALSE(this->switch_.relay);
+    EXPECT_EQ(this->switch_.commands, 0);
+  }
+}
+
 TEST_F(HomematicIPTest, ACommandThatWaitsIsDroppedByHandButNotANewerOne) {
   this->pair_();
   for (const bool is_automated : {false, true}) {

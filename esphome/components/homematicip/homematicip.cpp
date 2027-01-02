@@ -306,6 +306,10 @@ bool Device::drop_limited_command() {
     // The state that the entity publishes next names the device
     ESP_LOGD(TAG, "Dropped the command that waited, as the device was used by hand");
     this->next_command_.clear();
+    // The one before was answered. If it stayed, the next status would look as if it was ignored, and it would be sent
+    // again. Only a stop may still have to be repeated.
+    if (!this->is_stop_())
+      this->command_.clear();
   }
   return this->next_command_.empty();
 }
@@ -776,8 +780,10 @@ void HomematicIP::handle_message_(Device &device, const Frame &frame, float rssi
     if (is_paired) {
       ESP_LOGI(TAG, "Device %" PRIu32 ": paired", this->number_(device));
       this->pairing_ = {};
+      // Its numbers start anew
+      device.last_report_ = Device::NO_REPORT;
 #ifdef USE_HOMEMATICIP_BUTTON_PUBLISHER
-      device.press_count_ = 0;  // Its numbers start anew
+      device.press_count_ = 0;
 #endif
     }
     if (this->exchange_.device == &device)  // It did not fail, but was interrupted

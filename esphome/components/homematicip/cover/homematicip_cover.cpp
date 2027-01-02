@@ -41,6 +41,8 @@ bool HomematicIPCover::on_status(const Status &status) {
   const auto value = status.find(VALUE_TYPE_SHUTTER, this->device_->state_channel());
   const auto target = status.find(VALUE_TYPE_SHUTTER, this->device_->command_channel());
   if (status.is_answer_to_last) {
+    // The shutter now moves to where that command said, which is not known here. The level before it would make the end
+    // of this move look like a stop by hand.
     this->sent_level_ = LEVEL_UNKNOWN;
   } else if (!status.command.empty() && !status.is_waiting) {
     const bool has_level = status.command[0] == COMMAND_SET_LEVELS && !status.message.empty();  // Else it was lost

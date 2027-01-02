@@ -1721,5 +1721,33 @@ TEST_P(CoverLossTest, WorksWhenOneFrameInTenIsLost) {
 
 INSTANTIATE_TEST_SUITE_P(Seeds, CoverLossTest, ::testing::Range(1u, 11u));
 
+// The hub then goes on with the lamp later
+TEST_F(CoverAndLampTest, ADroppedCommandDoesNotBringBackTheOneBeforeWhileTheHubIsBusy) {
+  this->pair_second_(this->lamp_);
+  this->radio_.is_polite = true;
+  for (const int after : {200, 500, 1000, 1500, 2000}) {
+    SCOPED_TRACE(after);
+    this->shutter_.only_acknowledges = false;
+    this->wait_for_free_commands_();
+    for (int i = 0; i < 9; i++) {
+      this->relay_->control(i % 2 != 0);
+      this->run_(500);
+    }
+    this->relay_->control(true);
+    this->run_(15);
+    this->relay_->control(false);  // Waits
+    this->shutter_.only_acknowledges = true;
+    this->device_->request_status();  // The shutter does not answer
+    this->run_until_([this] { return this->lamp_.relay; });
+    this->run_(after);
+    this->lamp_.switch_by_hand(false);
+    this->run_(5000);
+    ASSERT_FALSE(this->lamp_device_->has_waiting_command());
+    this->lamp_device_->request_status();
+    this->run_(40000);
+    EXPECT_FALSE(this->lamp_.relay);
+  }
+}
+
 }  // namespace esphome::homematicip::testing
 #endif  // USE_HOST

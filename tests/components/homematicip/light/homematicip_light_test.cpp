@@ -638,5 +638,32 @@ TEST_F(LightTest, IsAnOnOffLight) {
   EXPECT_EQ(modes.get_mask(), light::ColorModeMask({light::ColorMode::ON_OFF}).get_mask());
 }
 
+TEST_F(LightTest, FollowsItsButtonAfterADroppedCommand) {
+  this->pair_(this->lamp_);
+  for (const int after : {20, 300}) {  // 300: the hub has gone on since the answer
+    SCOPED_TRACE(after);
+    this->radio_.is_polite = true;
+    this->wait_for_free_commands_();
+    for (int i = 0; i < 9; i++) {
+      this->turn_(i % 2 != 0);
+      this->run_(500);
+    }
+    this->turn_(true);
+    this->run_(15);
+    this->turn_(false);  // Waits
+    this->run_until_([this] { return this->lamp_.relay && this->lamp_.send_again == 0; });
+    this->run_(after);
+    this->lamp_.switch_by_hand(false);
+    this->run_(3000);
+    ASSERT_FALSE(this->device_->has_waiting_command());
+    EXPECT_FALSE(this->is_on_());
+    this->lamp_.switch_by_hand(true);  // Later
+    this->run_(3000);
+    EXPECT_TRUE(this->is_on_());
+    this->turn_(false);
+    this->run_(60000);
+  }
+}
+
 }  // namespace esphome::homematicip::testing
 #endif  // USE_HOST

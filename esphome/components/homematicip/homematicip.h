@@ -78,7 +78,8 @@ struct Status {
   bool is_waiting{false};
   /// The device sent it by itself. Not again, as it can then be older than the last command.
   bool is_new_report{false};
-  /// While a newer command waits, it shows for the first time what the last one did, which is not known here.
+  /// The first answer since the last command was sent, while a newer one already waits. `command` is then the newer
+  /// one, so the entity does not learn which one was answered.
   bool is_answer_to_last{false};
 };
 
