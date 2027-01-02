@@ -15,6 +15,12 @@ ESPHOME_LOG_TAG(TAG, "ina2xx");
 static const uint16_t ADC_TIMES[8] = {50, 84, 150, 280, 540, 1052, 2074, 4120};
 static const uint16_t ADC_SAMPLES[8] = {1, 4, 16, 64, 128, 256, 512, 1024};
 
+// Bits of the ADC_CONFIG MODE field. With no channel selected the ADC shuts down.
+static constexpr uint8_t ADC_MODE_BUS_VOLTAGE = 0x1;
+static constexpr uint8_t ADC_MODE_SHUNT_VOLTAGE = 0x2;
+static constexpr uint8_t ADC_MODE_TEMPERATURE = 0x4;
+static constexpr uint8_t ADC_MODE_CONTINUOUS = 0x8;
+
 // Indexed by INAModel
 PROGMEM_STRING_TABLE(ModelStrings, "UNKNOWN", "INA228", "INA229", "INA238", "INA239", "INA237");
 
@@ -300,10 +306,26 @@ bool INA2XX::configure_adc_range_() {
   return ret;
 }
 
+uint8_t INA2XX::adc_mode_() const {
+  // Power and energy are calculated from both the current and the bus voltage
+  const bool power =
+      this->power_sensor_ != nullptr || this->energy_sensor_ != nullptr || this->energy_joules_sensor_ != nullptr;
+  uint8_t mode = ADC_MODE_CONTINUOUS;
+  if (power || this->bus_voltage_sensor_ != nullptr)
+    mode |= ADC_MODE_BUS_VOLTAGE;
+  if (power || this->shunt_voltage_sensor_ != nullptr || this->current_sensor_ != nullptr ||
+      this->charge_sensor_ != nullptr || this->charge_coulombs_sensor_ != nullptr)
+    mode |= ADC_MODE_SHUNT_VOLTAGE;
+  // The shunt temperature coefficient is applied to the measured die temperature
+  if (this->temperature_sensor_ != nullptr || this->shunt_tempco_ppm_c_ > 0)
+    mode |= ADC_MODE_TEMPERATURE;
+  return mode;
+}
+
 bool INA2XX::configure_adc_() {
   bool ret{false};
   AdcConfigurationRegister adc_cfg{0};
-  adc_cfg.MODE = 0x0F;  // Fh = Continuous bus voltage, shunt voltage and temperature
+  adc_cfg.MODE = this->adc_mode_();
   adc_cfg.VBUSCT = this->adc_time_bus_voltage_;
   adc_cfg.VSHCT = this->adc_time_shunt_voltage_;
   adc_cfg.VTCT = this->adc_time_die_temperature_;
