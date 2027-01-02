@@ -133,4 +133,38 @@ TEST(INA2XXTest, ChargeOverflowFollowsTheDirectionOfTheLastReading) {
   expect_step({REGISTER_COUNTS, true, ROLLOVER + READING});
 }
 
+// SLYS021A, ADC_CONFIG register: MODE bit 0 = bus voltage, bit 1 = shunt voltage, bit 2 = temperature, bit 3 =
+// continuous
+TEST(INA2XXTest, AdcConvertsOnlyWhatTheSensorsNeed) {
+  struct ModeCase {
+    const char *name;
+    void (FakeINA228::*set_sensor)(sensor::Sensor *);
+    uint16_t mode;
+  };
+  static constexpr ModeCase CASES[] = {
+      {"bus_voltage", &FakeINA228::set_bus_voltage_sensor, 0x9},
+      {"shunt_voltage", &FakeINA228::set_shunt_voltage_sensor, 0xA},
+      {"current", &FakeINA228::set_current_sensor, 0xA},
+      {"charge", &FakeINA228::set_charge_sensor, 0xA},
+      {"charge_coulombs", &FakeINA228::set_charge_coulombs_sensor, 0xA},
+      {"power", &FakeINA228::set_power_sensor, 0xB},
+      {"energy", &FakeINA228::set_energy_sensor, 0xB},
+      {"energy_joules", &FakeINA228::set_energy_joules_sensor, 0xB},
+      {"temperature", &FakeINA228::set_temperature_sensor, 0xC},
+  };
+  for (const auto &c : CASES) {
+    SCOPED_TRACE(c.name);
+    sensor::Sensor sensor;
+    FakeINA228 chip;
+    (chip.*c.set_sensor)(&sensor);
+    chip.setup();
+    EXPECT_EQ(chip.registers[RegisterMap::REG_ADC_CONFIG] >> 12, c.mode);
+
+    // Compensating the shunt needs the die temperature as well
+    chip.set_shunt_tempco(50);
+    chip.setup();
+    EXPECT_EQ(chip.registers[RegisterMap::REG_ADC_CONFIG] >> 12, c.mode | 0x4);
+  }
+}
+
 }  // namespace esphome::ina2xx_base::testing

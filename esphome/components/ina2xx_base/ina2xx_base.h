@@ -138,6 +138,7 @@ class INA2XX : public PollingComponent {
  protected:
   bool reset_config_();
   bool check_device_model_();
+  uint8_t adc_mode_() const;
   bool configure_adc_();
 
   bool configure_shunt_();
