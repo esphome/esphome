@@ -43,6 +43,12 @@ class DaikinMadoka final : public climate::Climate, public esphome::ble_client::
 #ifdef USE_DAIKIN_MADOKA_HOURS
   // In wire order, selectors 0x40 through 0x42.
   SUB_SENSORS((indoor_hours, "Indoor hours"), (fan_hours, "Fan hours"), (power_hours, "Powered hours"))
+  // Totals since boot for diagnostic lambdas. They are independent of the per-connection retry limit.
+  uint32_t hour_empty_count() const { return this->hour_empty_count_; }
+  uint32_t hour_session_count() const { return this->hour_session_count_; }
+  uint32_t hour_ack_count() const { return this->hour_ack_count_; }
+  uint32_t hour_group_count() const { return this->hour_group_count_; }
+  uint32_t hour_valid_count() const { return this->hour_valid_count_; }
   void enable_hour_request() { this->hour_request_enabled_ = true; }
   void set_hours_start_delay(uint32_t delay_ms) { this->hours_start_delay_ms_ = delay_ms; }
 #endif
@@ -124,6 +130,11 @@ class DaikinMadoka final : public climate::Climate, public esphome::ble_client::
   void request_hour_access_();
   void receive_hours_(std::span<const uint8_t> msg);
 
+  uint32_t hour_empty_count_{0};
+  uint32_t hour_session_count_{0};
+  uint32_t hour_ack_count_{0};
+  uint32_t hour_group_count_{0};
+  uint32_t hour_valid_count_{0};
   uint32_t hours_start_delay_ms_{6700};
   uint8_t hour_request_attempts_{0};
   uint8_t pending_hours_{0};

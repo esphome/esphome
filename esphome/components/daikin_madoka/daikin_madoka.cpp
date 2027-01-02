@@ -351,9 +351,14 @@ void DaikinMadoka::send_next_query_() {
   // Climate queries stay queued if the write fails.
   if (this->write_query_(query)) {
 #ifdef USE_DAIKIN_MADOKA_HOURS
-    // Only an empty response to a submitted single-counter probe can start a request.
-    if (cmd == CMD_GET_HOURS && query.args.size() == 6)
+    if (cmd == CMD_REQUEST_HOURS) {
+      this->hour_session_count_++;
+    } else if (cmd == CMD_GET_HOURS && query.args.size() == 9) {
+      this->hour_group_count_++;
+    } else if (cmd == CMD_GET_HOURS && query.args.size() == 6) {
+      // Only an empty response to a submitted single-counter probe can start a request.
       this->probed_hours_ |= 1U << (query.args[3] - 0x40);
+    }
 #endif
     this->query_queue_.pop();
     this->get_in_flight_ = !is_set;
@@ -651,6 +656,7 @@ void DaikinMadoka::receive_hours_(std::span<const uint8_t> msg) {
     return;
   }
   if (message_function_id(msg) == CMD_REQUEST_HOURS) {
+    this->hour_ack_count_++;
     if (this->hour_request_attempts_ != 0)
       this->confirm_hour_access_();
     return;
@@ -658,6 +664,7 @@ void DaikinMadoka::receive_hours_(std::span<const uint8_t> msg) {
   // Controllers requiring access return both an empty unit number and an empty counter.
   if (msg.size() == 8 && msg[4] == 2 && msg[5] == 0 && msg[6] >= 0x40 && msg[6] <= 0x42 && msg[7] == 0 &&
       (this->probed_hours_ & (1U << (msg[6] - 0x40)))) {
+    this->hour_empty_count_++;
     this->empty_hour_reply_ = true;
     return;
   }
@@ -674,6 +681,7 @@ void DaikinMadoka::receive_hours_(std::span<const uint8_t> msg) {
     auto *counter = this->sub_sensors_[i];
     if (counter == nullptr)
       continue;
+    this->hour_valid_count_++;
     counter->publish_state(static_cast<float>(encode_value_le<uint32_t>(value.data())));
     this->set_timeout(HOURS_EXPIRE_ID + i, 3 * HOURS_REFRESH_MS, [counter]() { counter->publish_state(NAN); });
     if (this->hour_request_attempts_ == 0) {

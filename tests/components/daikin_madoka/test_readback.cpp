@@ -325,6 +325,8 @@ TEST_F(MadokaHours, MissingAcknowledgementAndInvalidCountersAllowOnlyThreeAttemp
   this->reply({2, 1, 0, 0x40, 2, 42, 0});
   this->reply({2, 1, 0, 0x40, 4, 0xFF, 0xFF, 0xFF, 0xFF});
   EXPECT_FALSE(this->indoor_.has_state());
+  EXPECT_EQ(this->unit_.hour_ack_count(), 0u);
+  EXPECT_EQ(this->unit_.hour_valid_count(), 0u);
   for (auto delay : {29700, 90000}) {
     const auto before = this->attempts();
     this->unit_.advance(delay - 1);
@@ -346,6 +348,8 @@ TEST_F(MadokaHours, RejectedWritesCountWithoutQueueRetries) {
   EXPECT_EQ(this->attempts(), 1);
   this->unit_.advance(360000);
   EXPECT_EQ(this->attempts(), 3);
+  EXPECT_EQ(this->unit_.hour_session_count(), 0u);
+  EXPECT_EQ(this->unit_.hour_group_count(), 0u);
   this->client_.accept = true;
   this->unit_.update();
   this->unit_.advance(300);
@@ -363,6 +367,7 @@ TEST_F(MadokaHours, PollDefersRetryAndLateAcknowledgementCancelsIt) {
   EXPECT_EQ(this->attempts(), 2);
   this->unit_.advance(89999);
   this->notify(CMD_REQUEST_HOURS, 0xFE, 1);
+  EXPECT_EQ(this->unit_.hour_ack_count(), 1u);
   const auto reads = this->reads();
   this->unit_.advance(360000);
   EXPECT_EQ(this->attempts(), 2);
@@ -382,6 +387,8 @@ TEST_F(MadokaHours, PartialReplyProvesAccessAndOnlyRefreshesItsOwnExpiry) {
   this->reply({2, 1, 0, 0x40, 4, 0, 0, 0, 0, 0x42, 4, 0x8C, 0x73, 0, 0});
   EXPECT_EQ(this->indoor_.state, 0);
   EXPECT_EQ(this->power_.state, 29580);
+  EXPECT_EQ(this->unit_.hour_group_count(), 2u);
+  EXPECT_EQ(this->unit_.hour_valid_count(), 3u);  // Count each field, even when two arrive in one reply.
   this->unit_.advance(3599999);
   EXPECT_EQ(this->reads(), reads + 1);
   this->unit_.advance(1);
@@ -423,6 +430,8 @@ TEST_F(MadokaHours, DisconnectCancelsRetriesAndTheNewLinkGetsItsOwnBudget) {
   this->reply({2, 0, 0x40, 0});
   this->unit_.advance(360000);
   EXPECT_EQ(this->attempts(), 4);
+  EXPECT_EQ(this->unit_.hour_empty_count(), 2u);
+  EXPECT_EQ(this->unit_.hour_session_count(), 4u);
 }
 
 TEST_F(MadokaHours, DisabledBluetoothWithoutDisconnectStopsBackgroundReads) {
