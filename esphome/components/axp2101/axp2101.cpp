@@ -67,12 +67,18 @@ bool AXP2101Component::publish_sensors_(const AXP2101StatusRegisters &status) {
   if (!this->read_bytes(REG_ADC_RESULTS, adc, sizeof(adc)))
     return false;
   const auto result = [&adc](size_t offset) { return encode_uint16(adc[offset] & 0x3F, adc[offset + 1]); };
+  // A channel that was just switched on reads 0 until its first conversion
+  const auto volts = [&result](size_t offset) {
+    const uint16_t millivolts = result(offset);
+    return millivolts != 0 ? millivolts * 0.001f : NAN;
+  };
   const bool battery = (status[0] & STATUS1_BATTERY_PRESENT) != 0;
   const bool vbus = (status[0] & STATUS1_VBUS_GOOD) != 0;
 
-  PUBLISH_STATE(this->battery_voltage_sensor_, battery ? result(ADC_BATTERY) * 0.001f : NAN);
-  PUBLISH_STATE(this->vbus_voltage_sensor_, vbus ? result(ADC_VBUS) * 0.001f : NAN);
-  PUBLISH_STATE(this->internal_temperature_sensor_, 22.0f + (7274 - result(ADC_TEMPERATURE)) * 0.05f);
+  PUBLISH_STATE(this->battery_voltage_sensor_, battery ? volts(ADC_BATTERY) : NAN);
+  PUBLISH_STATE(this->vbus_voltage_sensor_, vbus ? volts(ADC_VBUS) : NAN);
+  const uint16_t temperature = result(ADC_TEMPERATURE);
+  PUBLISH_STATE(this->internal_temperature_sensor_, temperature != 0 ? 22.0f + (7274 - temperature) * 0.05f : NAN);
 
   if (this->battery_level_sensor_ == nullptr)
     return true;

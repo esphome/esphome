@@ -15,7 +15,7 @@ class RegisterBus final : public i2c::I2CBus {
   i2c::ErrorCode write_readv(uint8_t address, const uint8_t *data, size_t size, uint8_t *out,
                              size_t out_size) override {
     EXPECT_EQ(address, ADDRESS);
-    if (this->fail)
+    if (size != 0 && data[0] == this->fail_register)
       return i2c::ERROR_NOT_ACKNOWLEDGED;
     if (size != 0) {
       this->pointer_ = data[0];
@@ -36,7 +36,8 @@ class RegisterBus final : public i2c::I2CBus {
 
   std::array<uint8_t, 256> registers{};
   int writes{0};
-  bool fail{false};
+  /// Transfers that start at this register fail
+  int fail_register{-1};
 
  protected:
   uint8_t pointer_{0};
@@ -102,15 +103,31 @@ TEST_F(AXP2101Test, OnBattery) {
   EXPECT_TRUE(std::isnan(this->vbus_.state));
 }
 
-TEST_F(AXP2101Test, FailedReadSetsTheWarningUntilTheNextGoodOne) {
-  this->bus_.fail = true;
+TEST_F(AXP2101Test, AChannelWithoutAResultIsUnknown) {
+  this->bus_.set(0x00, {0x28});
+  this->bus_.set(0x34, {0, 0, 0, 0, 0, 0, 0, 0, 0, 0});
   this->hub_.update();
-  EXPECT_TRUE(this->hub_.status_has_warning());
-  EXPECT_FALSE(this->vbus_.has_state());
-  this->bus_.fail = false;
-  this->hub_.update();
-  EXPECT_FALSE(this->hub_.status_has_warning());
-  EXPECT_TRUE(this->vbus_.has_state());
+  EXPECT_TRUE(std::isnan(this->battery_.state));
+  EXPECT_TRUE(std::isnan(this->vbus_.state));
+  EXPECT_TRUE(std::isnan(this->temperature_.state));
+}
+
+TEST_F(AXP2101Test, FailedReadSetsTheWarningUntilTheNextGoodUpdate) {
+  // Status, measurements and battery level
+  for (int reg : {0x00, 0x34, 0xA4}) {
+    this->bus_.fail_register = reg;
+    this->hub_.update();
+    EXPECT_TRUE(this->hub_.status_has_warning()) << reg;
+    this->bus_.fail_register = -1;
+    this->hub_.update();
+    EXPECT_FALSE(this->hub_.status_has_warning()) << reg;
+  }
+}
+
+TEST_F(AXP2101Test, SetupFailsWhenTheAdcCannotBeSwitchedOn) {
+  this->bus_.fail_register = 0x30;
+  this->hub_.setup();
+  EXPECT_TRUE(this->hub_.is_failed());
 }
 
 }  // namespace esphome::axp2101::testing
