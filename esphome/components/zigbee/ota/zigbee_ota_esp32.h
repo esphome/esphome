@@ -38,7 +38,7 @@ class ZigbeeOTAComponent : public ota::OTAComponent, public ZigbeeOTAListener, p
 #endif
 
   /// Registered with register_setup_hook(): runs once the endpoints are registered,
-  /// before the stack starts and before setup().
+  /// before the stack starts. Independent of setup(): it only uses values set by code generation.
   void zb_setup();
   void on_ota_action(ezb_zcl_core_action_callback_id_t callback_id, void *message) override;
 

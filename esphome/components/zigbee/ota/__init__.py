@@ -64,6 +64,9 @@ ATTR_MANUFACTURER_ID = 0x0007
 ATTR_IMAGE_TYPE_ID = 0x0008
 # ZCL 11.4.2.6: image types above this are reserved (credentials, log files, wildcard).
 MAX_IMAGE_TYPE = 0xFFBF
+# The default manufacturer code is shared by all ESPHome devices, so only part of
+# the image types is open to them. Does not apply to a code set by the user.
+MAX_IMAGE_TYPE_DEFAULT_CODE = 0x0FFF
 
 zigbee_ns = cg.esphome_ns.namespace("zigbee")
 ZigbeeOTAComponent = zigbee_ns.class_("ZigbeeOTAComponent", OTAComponent)
@@ -144,14 +147,71 @@ CONFIG_SCHEMA = cv.All(
 )
 
 
+def _packer_args(config: ConfigType, manufacturer_code: int) -> list[str]:
+    """Return the make_zigbee_ota.py options for this configuration."""
+    args = [
+        f"--manufacturer-code {manufacturer_code}",
+        f"--image-type {config[CONF_IMAGE_TYPE]}",
+        f"--file-version {config[CONF_FILE_VERSION]}",
+        f'--header-string "{CORE.name[:32]}"',
+    ]
+    if not config[CONF_COMPRESS]:
+        args.append("--no-compress")
+    return args
+
+
+def _warn_signing(config: ConfigType, manufacturer_code: int) -> None:
+    """Warn when the device would accept a foreign image, or reject the built one."""
+    signed = (
+        fv.full_config.get()
+        .get("esp32", {})
+        .get(CONF_FRAMEWORK, {})
+        .get(CONF_ADVANCED, {})
+        .get("signed_ota_verification")
+    )
+    if signed is None:
+        # The server matches an image by manufacturer code and image type only,
+        # which other devices may share. A signature is what stops a wrong image.
+        _LOGGER.warning(
+            "Zigbee OTA without signed OTA verification: the device installs any "
+            "valid ESP32 image offered for manufacturer code 0x%04X and image type "
+            "0x%04X. Consider 'signed_ota_verification' under 'esp32: framework: "
+            "advanced:'",
+            manufacturer_code,
+            config[CONF_IMAGE_TYPE],
+        )
+    elif "signing_key" not in signed:
+        _LOGGER.warning(
+            "Signed OTA verification without 'signing_key': %s holds the unsigned "
+            "image, which the device rejects. Sign <build>/%s.bin, then wrap it with "
+            "'python %s <signed .bin> %s %s'",
+            OTA_FILE_NAME,
+            CORE.name,
+            PACKER_SCRIPT,
+            OTA_FILE_NAME,
+            " ".join(_packer_args(config, manufacturer_code)),
+        )
+
+
 def _final_validate(config: ConfigType) -> None:
     # The manufacturer code is set on the zigbee component, also for the node
-    # descriptor; its config is only known here. The attribute dict is shared with the endpoint list, which the
-    # zigbee component turns into code.
+    # descriptor; its config is only known here.
     zb_conf = fv.full_config.get().get(KEY_ZIGBEE, {})
-    CORE.data[KEY_ZIGBEE][KEY_ZIGBEE_OTA_MANUFACTURER_ATTR][CONF_VALUE] = zb_conf.get(
-        CONF_MANUFACTURER_CODE, DEFAULT_MANUFACTURER_CODE
+    if (manufacturer_code := zb_conf.get(CONF_MANUFACTURER_CODE)) is None:
+        manufacturer_code = DEFAULT_MANUFACTURER_CODE
+        if config[CONF_IMAGE_TYPE] > MAX_IMAGE_TYPE_DEFAULT_CODE:
+            raise cv.Invalid(
+                f"With the default manufacturer code, {CONF_IMAGE_TYPE} must be at most "
+                f"0x{MAX_IMAGE_TYPE_DEFAULT_CODE:04X}. Use a lower value, or set "
+                f"'{CONF_MANUFACTURER_CODE}' under '{KEY_ZIGBEE}:'",
+                path=[CONF_IMAGE_TYPE],
+            )
+    # The attribute dict is shared with the endpoint list, which the zigbee
+    # component turns into code.
+    CORE.data[KEY_ZIGBEE][KEY_ZIGBEE_OTA_MANUFACTURER_ATTR][CONF_VALUE] = (
+        manufacturer_code
     )
+    _warn_signing(config, manufacturer_code)
 
 
 FINAL_VALIDATE_SCHEMA = _final_validate
@@ -196,41 +256,9 @@ async def to_code(config: ConfigType) -> None:
 
     # Wrap the app image into a Zigbee OTA file after every build.
     add_extra_build_file(PACKER_SCRIPT, Path(__file__).parent / PACKER_SCRIPT)
-    args = [
-        f"--manufacturer-code {manufacturer_code}",
-        f"--image-type {config[CONF_IMAGE_TYPE]}",
-        f"--file-version {file_version}",
-        f'--header-string "{CORE.name[:32]}"',
-    ]
-    if not config[CONF_COMPRESS]:
-        args.append("--no-compress")
-    # With signed OTA verification the device only accepts a signed image.
-    # A key in the config signs <name>.bin before gen_project_binary ends, so
-    # the OTA file wraps the signed image. Signed outside the build, the image
-    # has to be wrapped again after signing.
-    signed = advanced.get("signed_ota_verification")
-    if signed is None:
-        # The server matches an image by manufacturer code and image type only,
-        # which other devices may share. A signature is what stops a wrong image.
-        _LOGGER.warning(
-            "Zigbee OTA without signed OTA verification: the device installs any "
-            "valid ESP32 image offered for manufacturer code 0x%04X and image type "
-            "0x%04X. Consider 'signed_ota_verification' under 'esp32: framework: "
-            "advanced:'",
-            manufacturer_code,
-            config[CONF_IMAGE_TYPE],
-        )
-    elif "signing_key" not in signed:
-        _LOGGER.warning(
-            "Signed OTA verification without 'signing_key': %s holds the unsigned "
-            "image, which the device rejects. Sign <build>/%s.bin, then wrap it with "
-            "'python %s <signed .bin> %s %s'",
-            OTA_FILE_NAME,
-            CORE.name,
-            PACKER_SCRIPT,
-            OTA_FILE_NAME,
-            " ".join(args),
-        )
+    # A 'signing_key' signs <name>.bin before gen_project_binary ends, so the OTA
+    # file wraps the signed image.
+    args = _packer_args(config, manufacturer_code)
     add_src_cmake(
         f"""
 idf_build_get_property(_zb_ota_python PYTHON)
