@@ -12,3 +12,26 @@ climate:
     name: "Madoka Climate"
     ble_client_id: madoka_climate
     update_interval: 15s
+
+sensor:
+  - platform: daikin_madoka
+    room_temperature:
+      name: Room temperature
+    heating_minimum:
+      name: Minimum heating target
+
+binary_sensor:
+  - platform: daikin_madoka
+    filter_cleaning:
+      name: Filter needs cleaning
+    filter_replacement:
+      name: Filter needs replacement
+
+text_sensor:
+  - platform: daikin_madoka
+    active_fault:
+      name: Active fault
+    firmware_version:
+      name: Controller firmware
+    temperature_profile:
+      name: Temperature profile

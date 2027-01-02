@@ -166,7 +166,18 @@ void DaikinMadoka::gap_event_handler(esp_gap_ble_cb_event_t event, esp_ble_gap_c
 void DaikinMadoka::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t gattc_if,
                                        esp_ble_gattc_cb_param_t *param) {
   switch (event) {
+#ifdef USE_DAIKIN_MADOKA_READINGS
+    case ESP_GATTC_CLOSE_EVT:
+      if (this->readings_active_) {
+        this->stop_readings_();
+        this->publish_state();
+      }
+      break;
+#endif
     case ESP_GATTC_DISCONNECT_EVT: {
+#ifdef USE_DAIKIN_MADOKA_READINGS
+      this->stop_readings_();
+#endif
       this->cancel_timeout(POST_MODE_READ_TIMEOUT_ID);
       this->notify_handle_ = 0;
       this->wwr_handle_ = 0;
@@ -210,6 +221,9 @@ void DaikinMadoka::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t
       }
       this->node_state = espbt::ClientState::ESTABLISHED;
       this->status_clear_warning();
+#ifdef USE_DAIKIN_MADOKA_READINGS
+      this->start_readings_();
+#endif
       this->update();
       break;
     }
@@ -285,7 +299,7 @@ void DaikinMadoka::enqueue_query_(uint16_t cmd, std::span<const uint8_t> args) {
   }
 }
 
-void DaikinMadoka::send_next_query_() {
+void DaikinMadoka::send_next_query_(bool background) {
   // BLE being disabled resets the client without a disconnect event, so the queue stops here
   if (this->node_state != espbt::ClientState::ESTABLISHED) {
     this->query_queue_.clear();
@@ -312,7 +326,7 @@ void DaikinMadoka::send_next_query_() {
   // A GET's reply may still be arriving when the next command goes out, so a SET resets only when none is
   if (is_set && !this->get_in_flight_)
     this->assembler_.reset();
-  // On a failed write the query stays queued for the next pass
+  // The timer owns background retries. A failed fallback must not block a user command.
   if (this->write_query_(query)) {
     this->query_queue_.pop();
     this->get_in_flight_ = !is_set;
@@ -320,6 +334,8 @@ void DaikinMadoka::send_next_query_() {
       // The first poll can still report the old mode. Read once more after the last write.
       this->set_timeout(POST_MODE_READ_TIMEOUT_ID, POST_MODE_READ_DELAY_MS, [this]() { this->update(); });
     }
+  } else if (background) {
+    this->query_queue_.pop();
   }
   this->query_cooldown_ = true;
   this->set_timeout(QUERY_TIMEOUT_ID, get_command_cooldown(cmd), [this]() { this->send_next_query_(); });
@@ -345,6 +361,11 @@ bool DaikinMadoka::write_query_(const Query &query) {
 }
 
 void DaikinMadoka::update_mode_from_status_() {
+#ifdef USE_DAIKIN_MADOKA_READINGS
+  // Keep the last confirmed climate mode for display until the power reply is fresh.
+  if (this->readings_enabled_ && !this->power_known_)
+    return;
+#endif
   if (!this->power_on_) {
     this->mode = CLIMATE_MODE_OFF;
   } else if (this->device_mode_ < DEVICE_MODES.size()) {
@@ -361,6 +382,10 @@ void DaikinMadoka::parse_cb_(std::span<const uint8_t> msg) {
   ESP_LOGV(TAG, "Parsing message. ID: 0x%04X, len: %u", message_function_id(msg), msg.size());
   ESP_LOGV_HEX(TAG, msg.data(), msg.size(), 256, "%s");
 
+#ifdef USE_DAIKIN_MADOKA_READINGS
+  if (this->readings_enabled_ && !this->receive_readings_(msg))
+    return;
+#endif
   switch (message_function_id(msg)) {
     case CMD_GET_SETTING_STATUS: {
       if (auto value = find_arg(msg, 0x20); value.size() == 1) {
@@ -377,6 +402,13 @@ void DaikinMadoka::parse_cb_(std::span<const uint8_t> msg) {
       break;
     }
     case CMD_GET_SETPOINT: {
+#ifdef USE_DAIKIN_MADOKA_READINGS
+      if (this->readings_enabled_) {
+        this->target_temperature_high = decode_target(find_arg(msg, 0x20));
+        this->target_temperature_low = decode_target(find_arg(msg, 0x21));
+        break;
+      }
+#endif
       if (auto high = find_arg(msg, 0x20); high.size() == 2) {
         this->target_temperature_high = decode_setpoint(high);
       }
@@ -391,6 +423,14 @@ void DaikinMadoka::parse_cb_(std::span<const uint8_t> msg) {
       if (value.size() != 1) {
         break;
       }
+#ifdef USE_DAIKIN_MADOKA_READINGS
+      // Before the mode is known, only a shared fan speed is unambiguous.
+      if (this->readings_enabled_ && this->device_mode_ == UNKNOWN_STATUS) {
+        const auto heat = find_arg(msg, 0x21);
+        if (heat.size() != 1 || heat[0] != value[0])
+          break;
+      }
+#endif
       switch (value[0]) {
         case 0:
           this->fan_mode = climate::CLIMATE_FAN_AUTO;
@@ -412,9 +452,14 @@ void DaikinMadoka::parse_cb_(std::span<const uint8_t> msg) {
       break;
     }
     case CMD_GET_SENSOR_INFORMATION: {
-      if (auto value = find_arg(msg, 0x40); value.size() == 1) {
+      const auto value = find_arg(msg, 0x40);
+      // Preserve the climate-only interpretation when optional sensors are not configured.
+      if (value.size() == 1)
         this->current_temperature = static_cast<float>(value[0]);
-      }
+#ifdef USE_DAIKIN_MADOKA_READINGS
+      if (this->readings_enabled_)
+        this->current_temperature = decode_room_temperature(value);
+#endif
       this->cancel_timeout(PUBLISH_TIMEOUT_ID);
       this->publish_state();
       return;
@@ -424,6 +469,156 @@ void DaikinMadoka::parse_cb_(std::span<const uint8_t> msg) {
   }
   this->set_timeout(PUBLISH_TIMEOUT_ID, PUBLISH_DELAY_MS, [this]() { this->publish_state(); });
 }
+
+#ifdef USE_DAIKIN_MADOKA_READINGS
+// A zero refresh interval means the normal climate poll supplies these readings.
+namespace {
+struct ReadingGroup {
+  uint16_t cmd;
+  uint32_t refresh_ms;
+  uint32_t expiry_ms;
+};
+constexpr ReadingGroup READING_GROUPS[] = {
+    {0x0100, 30000, 90000},       // maintenance flags, faults and operating status
+    {0x0302, 120000, 360000},     // display settings
+    {0x0130, 3600000, 10800000},  // controller and BLE versions
+    {0x0000, 3600000, 10800000},  // API version and capabilities
+    {CMD_GET_SETTING_STATUS, 0, 45000},
+    {CMD_GET_OPERATION_MODE, 0, 45000},
+    {CMD_GET_SETPOINT, 0, 45000},
+    {CMD_GET_FAN_SPEED, 0, 45000},
+    {CMD_GET_SENSOR_INFORMATION, 0, 45000},
+};
+constexpr uint32_t READ_TIMER = 0x10000;
+constexpr uint32_t EXPIRY_TIMER = 0x20000;
+}  // namespace
+
+bool DaikinMadoka::check_readings_link_() {
+  if (this->readings_active_ && (this->node_state != espbt::ClientState::ESTABLISHED || !this->parent_->connected())) {
+    this->stop_readings_();
+    this->publish_state();
+  }
+  return this->readings_active_;
+}
+
+void DaikinMadoka::start_readings_() {
+  if (!this->readings_enabled_) {
+    return;
+  }
+  this->readings_active_ = true;
+  this->device_mode_ = UNKNOWN_STATUS;
+  this->power_known_ = false;
+  if (this->controller_connected_binary_sensor_)
+    this->controller_connected_binary_sensor_->publish_state(true);
+  uint32_t delay_ms = 1500;
+  for (const auto &group : READING_GROUPS) {
+    if (group.refresh_ms == 0 || !this->has_background_reading(group.cmd)) {
+      continue;
+    }
+    this->schedule_read_(group.cmd, delay_ms);
+    delay_ms += 1200;
+  }
+}
+
+void DaikinMadoka::stop_readings_() {
+  if (!this->readings_active_)
+    return;
+  this->readings_active_ = false;
+  if (this->controller_connected_binary_sensor_)
+    this->controller_connected_binary_sensor_->publish_state(false);
+  for (const auto &group : READING_GROUPS) {
+    this->cancel_timeout(READ_TIMER + group.cmd);
+    this->cancel_timeout(EXPIRY_TIMER + group.cmd);
+  }
+  this->clear_readings();
+  this->current_temperature = NAN;
+  this->target_temperature_low = NAN;
+  this->target_temperature_high = NAN;
+}
+
+void DaikinMadoka::schedule_read_(uint16_t cmd, uint32_t delay_ms) {
+  this->set_timeout(READ_TIMER + cmd, delay_ms, [this, cmd]() {
+    if (!this->check_readings_link_())
+      return;
+    // Leave climate traffic in front of background reads.
+    if (this->query_cooldown_ || this->poll_pending_ || !this->query_queue_.empty()) {
+      this->schedule_read_(cmd, 1000);
+      return;
+    }
+    // A reply replaces this retry with the normal, slower refresh.
+    this->schedule_read_(cmd, 15000);
+    this->enqueue_query_(cmd, NO_ARGS);
+    this->send_next_query_(true);
+  });
+}
+
+bool DaikinMadoka::receive_readings_(std::span<const uint8_t> msg) {
+  if (!this->check_readings_link_()) {
+    return false;
+  }
+  const auto cmd = message_function_id(msg);
+  // A model query can return an empty maintenance frame. A ring-only reply is not a full refresh.
+  if (cmd == 0x0130 && find_arg(msg, 0x45).empty() && find_arg(msg, 0x46).empty()) {
+    return false;
+  }
+  if (cmd == 0x0302 && find_arg(msg, 0x31).empty() && find_arg(msg, 0x32).empty()) {
+    return false;
+  }
+  for (const auto &group : READING_GROUPS) {
+    if (group.cmd != cmd || (group.refresh_ms != 0 && !this->has_background_reading(cmd))) {
+      continue;
+    }
+    if (!this->parse_readings(msg))
+      return false;
+    // A normal climate poll replaces this fallback before it fires.
+    const bool climate_group = group.refresh_ms == 0;
+    this->schedule_read_(cmd, climate_group ? 24000 : group.refresh_ms);
+    this->set_timeout(EXPIRY_TIMER + cmd, group.expiry_ms, [this, cmd, climate_group]() {
+      this->clear_group(cmd);
+      if (climate_group) {
+        this->cancel_timeout(READ_TIMER + cmd);
+        this->expire_climate_(cmd);
+      }
+    });
+    // Power and mode arrive separately. An empty field cannot confirm the other one.
+    if (cmd == CMD_GET_SETTING_STATUS || cmd == CMD_GET_OPERATION_MODE) {
+      const auto value = find_arg(msg, 0x20);
+      if (cmd == CMD_GET_SETTING_STATUS) {
+        this->power_known_ = value.size() == 1 && value[0] <= 1;
+        return this->power_known_;
+      }
+      if (value.size() != 1 || value[0] >= DEVICE_MODES.size()) {
+        this->device_mode_ = UNKNOWN_STATUS;
+        return false;
+      }
+    }
+    return true;
+  }
+  return false;
+}
+
+void DaikinMadoka::expire_climate_(uint16_t cmd) {
+  switch (cmd) {
+    case CMD_GET_SETTING_STATUS:
+      this->power_known_ = false;
+      return;
+    case CMD_GET_OPERATION_MODE:
+      this->device_mode_ = UNKNOWN_STATUS;
+      return;
+    case CMD_GET_SETPOINT:
+      this->target_temperature_low = NAN;
+      this->target_temperature_high = NAN;
+      break;
+    case CMD_GET_SENSOR_INFORMATION:
+      this->current_temperature = NAN;
+      break;
+    default:
+      return;
+  }
+  this->publish_state();
+}
+
+#endif
 
 }  // namespace esphome::daikin_madoka
 
