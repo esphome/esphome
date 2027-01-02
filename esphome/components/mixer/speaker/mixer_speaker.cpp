@@ -188,8 +188,12 @@ void SourceSpeaker::loop() {
     case speaker::STATE_STOPPING: {
       if ((this->parent_->get_output_speaker()->get_pause_state()) ||
           ((millis() - this->stopping_start_ms_) > STOPPING_TIMEOUT_MS)) {
-        // If parent speaker is paused or if the stopping timeout is exceeded, force stop the output speaker
-        this->parent_->get_output_speaker()->stop();
+        if (this->parent_->has_other_source_playing(this)) {
+          // Stopping the shared output would drop the other source's audio too; this source's share can't be taken out
+          this->pending_playback_frames_.store(0, std::memory_order_release);
+        } else {
+          this->parent_->get_output_speaker()->stop();
+        }
       }
 
       if (this->parent_->get_output_speaker()->is_stopped() ||
@@ -341,6 +345,14 @@ void SourceSpeaker::enter_stopping_state_() {
   this->state_ = speaker::STATE_STOPPING;
   this->stopping_start_ms_ = millis();
   locked_replace(source_pointers_lock, this->audio_source_, {});
+}
+
+bool MixerSpeaker::has_other_source_playing(const SourceSpeaker *source) const {
+  for (const SourceSpeaker *other : this->source_speakers_) {
+    if (other != source && other->is_running() && other->has_unplayed_audio())
+      return true;
+  }
+  return false;
 }
 
 void MixerSpeaker::dump_config() {
