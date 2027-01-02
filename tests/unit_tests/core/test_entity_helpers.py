@@ -51,6 +51,7 @@ from esphome.core.entity_helpers import (
     _setup_entity_impl,
     convert_visual_temperatures,
     entity_duplicate_validator,
+    entity_schema_keys,
     finalize_entity_strings,
     get_base_entity_name,
     inherit_property_from,
@@ -2549,3 +2550,33 @@ def test_restore_state_keyword() -> None:
     assert entity_helpers.restore_state_keyword(" invert ", keywords) == "INVERT"
     assert entity_helpers.restore_state_keyword("INITIAL", keywords) is None
     assert entity_helpers.restore_state_keyword(True, keywords) is None
+
+
+def test_entity_schema_keys_adds_only_what_is_set() -> None:
+    """An undefined class or default leaves its key out of the schema."""
+    assert entity_schema_keys(cv.UNDEFINED, ("mode", cv.UNDEFINED, cv.string)) == {}
+
+
+def test_entity_schema_keys_declares_the_class_and_sets_defaults() -> None:
+    """The platform's defaults apply, a value from the user is validated and wins."""
+    class_ = cg.esphome_ns.class_("TestEntity")
+    schema = cv.Schema({cv.Optional("icon"): cv.icon}).extend(
+        entity_schema_keys(
+            class_,
+            ("mode", "box", cv.one_of("box", "slider")),
+            icon="mdi:test",
+            entity_category="config",
+            id_key="output_id",
+        )
+    )
+
+    config = schema({})
+    assert config["output_id"].type is class_
+    assert config["output_id"].is_declaration
+    assert config["icon"] == "mdi:test"
+    assert str(config["entity_category"]) == "config"
+    assert config["mode"] == "box"
+
+    assert schema({"icon": "mdi:other"})["icon"] == "mdi:other"
+    with pytest.raises(Invalid, match="mode"):
+        schema({"mode": "dial"})
