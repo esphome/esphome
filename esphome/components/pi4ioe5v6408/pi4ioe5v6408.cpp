@@ -12,7 +12,7 @@ static const uint8_t PI4IOE5V6408_REGISTER_IN_DEFAULT_STATE = 0x09;
 static const uint8_t PI4IOE5V6408_REGISTER_PULL_ENABLE = 0x0B;
 static const uint8_t PI4IOE5V6408_REGISTER_PULL_SELECT = 0x0D;
 static const uint8_t PI4IOE5V6408_REGISTER_IN_STATE = 0x0F;
-static const uint8_t PI4IOE5V6408_REGISTER_INTERRUPT_ENABLE_MASK = 0x11;
+static const uint8_t PI4IOE5V6408_REGISTER_INTERRUPT_MASK = 0x11;
 static const uint8_t PI4IOE5V6408_REGISTER_INTERRUPT_STATUS = 0x13;
 
 ESPHOME_LOG_TAG(TAG, "pi4ioe5v6408");
@@ -129,11 +129,9 @@ bool PI4IOE5V6408Component::write_gpio_modes_() {
     this->status_set_warning(LOG_STR("Failed to write GPIO pull enable"));
     return false;
   }
-  // Enable interrupts for input pins when interrupt pin is configured
-  // (input pins have mode_mask_ bit cleared)
-  if (this->interrupt_pin_ != nullptr &&
-      !this->write_byte(PI4IOE5V6408_REGISTER_INTERRUPT_ENABLE_MASK, static_cast<uint8_t>(~this->mode_mask_))) {
-    this->status_set_warning(LOG_STR("Failed to write interrupt enable mask"));
+  // A set mask bit disables the pin's interrupt, so writing mode_mask_ unmasks the input pins (bit clear)
+  if (this->interrupt_pin_ != nullptr && !this->write_byte(PI4IOE5V6408_REGISTER_INTERRUPT_MASK, this->mode_mask_)) {
+    this->status_set_warning(LOG_STR("Failed to write interrupt mask"));
     return false;
   }
 #if ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_VERBOSE
