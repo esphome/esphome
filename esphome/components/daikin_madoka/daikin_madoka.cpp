@@ -150,7 +150,13 @@ void DaikinMadoka::gap_event_handler(esp_gap_ble_cb_event_t event, esp_ble_gap_c
         this->fail_connection_(LOG_STR("Pairing failed"));
         break;
       }
-      // Reauthentication starts a new registration, even if the old link was never closed.
+      // BLEClient releases the services after registration. Reauthentication on the
+      // same link keeps the handles and notification subscription.
+      if (this->check_link_() && this->parent_->connected()) {
+        this->clear_session_();
+        this->update();
+        break;
+      }
       this->clear_link_state_();
       this->notify_handle_ = this->parent_->find_char_handle(MADOKA_SERVICE_UUID, NOTIFY_CHARACTERISTIC_UUID);
       this->wwr_handle_ = this->parent_->find_char_handle(MADOKA_SERVICE_UUID, WWR_CHARACTERISTIC_UUID);
@@ -185,6 +191,10 @@ void DaikinMadoka::clear_link_state_() {
     return;
   }
   this->link_active_ = false;
+  this->clear_session_();
+}
+
+void DaikinMadoka::clear_session_() {
   this->assembler_.reset();
   this->cancel_timeout(QUERY_TIMEOUT_ID);
   this->cancel_timeout(PUBLISH_TIMEOUT_ID);

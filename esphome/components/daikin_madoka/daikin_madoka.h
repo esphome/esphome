@@ -37,6 +37,10 @@ struct Query {
 
 class DaikinMadoka final : public climate::Climate, public esphome::ble_client::BLEClientNode, public PollingComponent {
  public:
+  // BLEClient already calls node loops, including when a disconnect times out and
+  // the client returns to IDLE without a GATT event. Skip the duplicate App loop.
+  void setup() override { this->disable_loop(); }
+  void loop() override { this->check_link_(); }
   void update() override;
   void ble_before_disabled_event_handler() { this->clear_link_state_(); }
   void gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t gattc_if,
@@ -81,6 +85,7 @@ class DaikinMadoka final : public climate::Climate, public esphome::ble_client::
   void fail_connection_(const LogString *reason);
   bool check_link_();
   void clear_link_state_();
+  void clear_session_();
 
   StaticRingBuffer<Query, QUERY_QUEUE_SIZE> query_queue_;
   MessageAssembler assembler_;
