@@ -32,16 +32,23 @@ from esphome.const import (
     CONF_CLUSTER,
     CONF_DEVICE_CLASS,
     CONF_DEVICE_ID,
+    CONF_DEVICES,
     CONF_DISABLED_BY_DEFAULT,
     CONF_ENTITY_CATEGORY,
+    CONF_ESPHOME,
     CONF_ICON,
     CONF_ID,
     CONF_INTERNAL,
     CONF_MQTT_ID,
     CONF_NAME,
+    CONF_NAME_ADD_MAC_SUFFIX,
     CONF_SOURCE_ID,
     CONF_UNIT_OF_MEASUREMENT,
     CONF_WEB_SERVER,
+    KEY_CORE,
+    KEY_TARGET_FRAMEWORK,
+    KEY_TARGET_PLATFORM,
+    PlatformFramework,
 )
 from esphome.core import CORE, ID, entity_helpers
 from esphome.core.entity_helpers import (
@@ -67,21 +74,24 @@ from esphome.core.entity_helpers import (
     setup_unit_of_measurement,
     validate_no_object_id_conflicts,
 )
-from esphome.cpp_generator import MockObj, MockObjClass, RawExpression
-from esphome.helpers import fnv1_hash_name, sanitize, snake_case
+from esphome.cpp_generator import MockObj, MockObjClass, RawExpression, new_Pvariable
+from esphome.helpers import fnv1_hash_name
 from esphome.types import ConfigType
+from tests.testing_helpers import EntityInfoRow, get_entity_info
 
 from .common import load_config_from_fixture
-
-# Extracts the name from .configure_entity_(ESPHOME_PSTR("name"), ...)
-ENTITY_NAME_PATTERN = re.compile(r'\.configure_entity_\(ESPHOME_PSTR\("([^"]*)"')
 
 FIXTURES_DIR = Path(__file__).parent.parent / "fixtures" / "core" / "entity_helpers"
 
 
 @pytest.fixture(autouse=True)
 def restore_core_state() -> Generator[None, None, None]:
-    """Save and restore CORE state for tests."""
+    """Save and restore CORE state for tests, which generate code for the host platform."""
+    platform, framework = PlatformFramework.HOST_NATIVE.value
+    CORE.data[KEY_CORE] = {
+        KEY_TARGET_PLATFORM: platform,
+        KEY_TARGET_FRAMEWORK: framework,
+    }
     original_name = CORE.name
     original_friendly_name = CORE.friendly_name
     yield
@@ -137,31 +147,12 @@ def setup_test_environment() -> Generator[list[str], None, None]:
     entity_helpers.add = original_add
 
 
-def extract_object_id_from_config(config: dict[str, Any]) -> str | None:
-    """Extract the object ID from config keys set by _setup_entity_impl."""
-    name = config.get("_entity_name")
-    if name is None:
-        return None
-    if name:
-        return sanitize(snake_case(name))
-    # Empty name - fall back to friendly_name or device name
-    if CORE.friendly_name:
-        return sanitize(snake_case(CORE.friendly_name))
-    return sanitize(snake_case(CORE.name)) if CORE.name else None
+def _declared(name: str) -> ID:
+    return ID(name, is_declaration=True, type=cg.esphome_ns.class_("Device"))
 
 
-def extract_object_id_from_expressions(expressions: list[str]) -> str | None:
-    """Extract the object ID from configure_entity_() calls in generated expressions."""
-    for expr in expressions:
-        if match := ENTITY_NAME_PATTERN.search(expr):
-            name = match.group(1)
-            if name:
-                return sanitize(snake_case(name))
-            # Empty name - fall back to friendly_name or device name
-            if CORE.friendly_name:
-                return sanitize(snake_case(CORE.friendly_name))
-            return sanitize(snake_case(CORE.name)) if CORE.name else None
-    return None
+def _info(var: MockObj) -> EntityInfoRow:
+    return get_entity_info(CORE.cpp_global_section + CORE.cpp_main_section, str(var))
 
 
 @pytest.mark.asyncio
@@ -179,9 +170,8 @@ async def test_setup_entity_no_duplicates(setup_test_environment: list[str]) -> 
     }
     await _setup_entity_impl(var1, config1, "sensor")
 
-    # Get object ID from first entity (stored in config, emitted later by finalize)
-    object_id1 = extract_object_id_from_config(config1)
-    assert object_id1 == "temperature"
+    finalize_entity_strings(var1, config1)
+    assert _info(var1).name == "Temperature"
 
     # Set up second entity with different name
     config2 = {
@@ -190,73 +180,20 @@ async def test_setup_entity_no_duplicates(setup_test_environment: list[str]) -> 
     }
     await _setup_entity_impl(var2, config2, "sensor")
 
-    # Get object ID from second entity
-    object_id2 = extract_object_id_from_config(config2)
-    assert object_id2 == "humidity"
-
-
-@pytest.mark.asyncio
-async def test_setup_entity_different_platforms(
-    setup_test_environment: list[str],
-) -> None:
-    """Test that same name on different platforms doesn't conflict."""
-
-    # Create mock entities
-    sensor = MockObj("sensor1")
-    binary_sensor = MockObj("binary_sensor1")
-    text_sensor = MockObj("text_sensor1")
-
-    config = {
-        CONF_NAME: "Status",
-        CONF_DISABLED_BY_DEFAULT: False,
-    }
-
-    # Set up entities on different platforms
-    platforms = [
-        (sensor, "sensor"),
-        (binary_sensor, "binary_sensor"),
-        (text_sensor, "text_sensor"),
-    ]
-
-    for var, platform in platforms:
-        await _setup_entity_impl(var, config, platform)
-
-    # All should get the same object ID (name stored in config, not platform-specific)
-    assert extract_object_id_from_config(config) == "status"
-
-
-@pytest.fixture
-def mock_get_variable() -> Generator[dict[ID, MockObj], None, None]:
-    """Mock get_variable to return test devices."""
-    devices = {}
-    original_get_variable = entity_helpers.get_variable
-
-    async def _mock_get_variable(device_id: ID) -> MockObj:
-        if device_id in devices:
-            return devices[device_id]
-        return await original_get_variable(device_id)
-
-    entity_helpers.get_variable = _mock_get_variable
-    yield devices
-    # Clean up
-    entity_helpers.get_variable = original_get_variable
+    finalize_entity_strings(var2, config2)
+    assert _info(var2).name == "Humidity"
 
 
 @pytest.mark.asyncio
 async def test_setup_entity_with_devices(
-    setup_test_environment: list[str], mock_get_variable: dict[ID, MockObj]
+    setup_test_environment: list[str],
 ) -> None:
     """Test that same name on different devices doesn't conflict."""
 
-    # Create mock devices
-    device1_id = ID("device1", type="Device")
-    device2_id = ID("device2", type="Device")
-    device1 = MockObj("device1_obj")
-    device2 = MockObj("device2_obj")
-
-    # Register devices with the mock
-    mock_get_variable[device1_id] = device1
-    mock_get_variable[device2_id] = device2
+    device1_id = _declared("device1")
+    device2_id = _declared("device2")
+    new_Pvariable(device1_id)
+    new_Pvariable(device2_id)
 
     # Create sensors with same name on different devices
     sensor1 = MockObj("sensor1")
@@ -274,51 +211,25 @@ async def test_setup_entity_with_devices(
         CONF_DISABLED_BY_DEFAULT: False,
     }
 
-    # Get object IDs
     for var, config in [(sensor1, config1), (sensor2, config2)]:
         await _setup_entity_impl(var, config, "sensor")
+        finalize_entity_strings(var, config)
 
-    # Both should get base object ID without suffix (different devices)
-    assert extract_object_id_from_config(config1) == "temperature"
-    assert extract_object_id_from_config(config2) == "temperature"
-
-
-@pytest.mark.asyncio
-async def test_setup_entity_empty_name(setup_test_environment: list[str]) -> None:
-    """Test setup_entity with empty entity name."""
-
-    var = MockObj("sensor1")
-
-    config = {
-        CONF_NAME: "",
-        CONF_DISABLED_BY_DEFAULT: False,
-    }
-
-    await _setup_entity_impl(var, config, "sensor")
-
-    object_id = extract_object_id_from_config(config)
-    # Should use friendly name
-    assert object_id == "test_device"
+    # Both keep the plain name, each with its own device
+    assert _info(sensor1)[:2] == _info(sensor2)[:2]
+    assert _info(sensor1).name == "Temperature"
+    assert "device1" in _info(sensor1).device
+    assert "device2" in _info(sensor2).device
 
 
 @pytest.mark.asyncio
-async def test_setup_entity_special_characters(
-    setup_test_environment: list[str],
-) -> None:
-    """Test setup_entity with names containing special characters."""
-
+async def test_entity_name_length_counts_bytes() -> None:
+    """The record gives the length of the name in UTF-8 bytes."""
     var = MockObj("sensor1")
-
-    config = {
-        CONF_NAME: "Temperature Sensor!",
-        CONF_DISABLED_BY_DEFAULT: False,
-    }
-
+    config = {CONF_NAME: "Küche", CONF_DISABLED_BY_DEFAULT: False}
     await _setup_entity_impl(var, config, "sensor")
-    object_id = extract_object_id_from_config(config)
-
-    # Special characters should be sanitized
-    assert object_id == "temperature_sensor_"
+    finalize_entity_strings(var, config)
+    assert r'= {{{"K\303\274che", 6}, ' in CORE.cpp_global_section
 
 
 @pytest.mark.asyncio
@@ -354,7 +265,7 @@ async def test_setup_entity_disabled_by_default(
 
     await _setup_entity_impl(var, config, "sensor")
 
-    # disabled_by_default is now packed into config for configure_entity_()
+    # Packed into the fields by finalize_entity_strings()
     assert config.get("_entity_disabled_by_default") == 1
 
 
@@ -755,134 +666,82 @@ def test_entity_duplicate_validator_same_name_no_enhanced_message() -> None:
         validator(config2)
 
 
-@pytest.mark.asyncio
-async def test_setup_entity_empty_name_with_device(
-    setup_test_environment: list[str],
-) -> None:
-    """Test setup_entity with empty entity name on a sub-device.
+_DISABLED_BY_DEFAULT = 1 << 25
+_FALLBACK_NAME = 1 << 28
 
-    For empty-name entities, Python passes 0 and C++ calculates the hash
-    at runtime from the device's actual name.
-    """
-    added_expressions = setup_test_environment
 
-    # Mock get_variable to return a mock device
-    original_get_variable = entity_helpers.get_variable
-
-    async def mock_get_variable(id_: ID) -> MockObj:
-        return MockObj("sub_device_1")
-
-    entity_helpers.get_variable = mock_get_variable
-
-    var = MockObj("sensor1")
-    device_id = ID("sub_device_1", type="Device")
-
-    config = {
-        CONF_NAME: "",
-        CONF_DISABLED_BY_DEFAULT: False,
-        CONF_DEVICE_ID: device_id,
+async def _setup_unnamed(
+    friendly_name: str, mac_suffix: bool, device_id: ID | None, known_devices: list[ID]
+) -> MockObj:
+    CORE.name = "my-node"
+    CORE.friendly_name = friendly_name
+    CORE.config = {
+        CONF_ESPHOME: {
+            CONF_NAME_ADD_MAC_SUFFIX: mac_suffix,
+            CONF_DEVICES: [
+                {CONF_ID: id_, CONF_NAME: f"Name of {id_}"} for id_ in known_devices
+            ],
+        }
     }
-
+    var = MockObj("sensor1", "->")
+    config = {CONF_NAME: "", CONF_DISABLED_BY_DEFAULT: True}
+    if device_id is not None:
+        new_Pvariable(device_id)
+        config[CONF_DEVICE_ID] = device_id
     await _setup_entity_impl(var, config, "sensor")
-
-    entity_helpers.get_variable = original_get_variable
-
-    # Check that set_device_ was called (separate protected call, accessible via friend)
-    assert any("sensor1.set_device_" in expr for expr in added_expressions)
-
-    # For empty-name entities, Python stores hash 0 - C++ calculates hash at runtime
-    assert config.get("_entity_name") == ""
-    assert config.get("_entity_key") == 0
+    finalize_entity_strings(var, config)
+    return var
 
 
 @pytest.mark.asyncio
-async def test_setup_entity_empty_name_with_mac_suffix(
-    setup_test_environment: list[str],
+@pytest.mark.parametrize(
+    ("friendly_name", "mac_suffix", "on_device", "expected"),
+    [
+        ("My Device", False, False, "My Device"),
+        ("", False, False, "my-node"),
+        # A sub-device's name never has the suffix
+        ("My Device", False, True, "Name of sub_device"),
+        ("My Device", True, True, "Name of sub_device"),
+    ],
+)
+async def test_entity_without_a_name(
+    friendly_name: str, mac_suffix: bool, on_device: bool, expected: str
 ) -> None:
-    """Test setup_entity with empty name and MAC suffix enabled.
-
-    For empty-name entities, Python passes 0 and C++ calculates the hash
-    at runtime from friendly_name (bug-for-bug compatibility).
-    """
-
-    # Set up CORE.config with name_add_mac_suffix enabled
-    CORE.config = {"name_add_mac_suffix": True}
-    # Set friendly_name to a specific value
-    CORE.friendly_name = "My Device"
-
-    var = MockObj("sensor1")
-
-    config = {
-        CONF_NAME: "",
-        CONF_DISABLED_BY_DEFAULT: False,
-    }
-
-    await _setup_entity_impl(var, config, "sensor")
-
-    # For empty-name entities, Python stores hash 0 - C++ calculates hash at runtime
-    assert config.get("_entity_name") == ""
-    assert config.get("_entity_key") == 0
+    """The record of an entity with an empty name holds the name it falls back to."""
+    device_id = _declared("sub_device")
+    var = await _setup_unnamed(
+        friendly_name,
+        mac_suffix,
+        device_id if on_device else None,
+        [_declared("other"), device_id],
+    )
+    info = _info(var)
+    assert info.name == expected
+    assert info.key == fnv1_hash_name(expected)
+    assert info.fields == _FALLBACK_NAME | _DISABLED_BY_DEFAULT
 
 
 @pytest.mark.asyncio
-async def test_setup_entity_empty_name_with_mac_suffix_no_friendly_name(
-    setup_test_environment: list[str],
-) -> None:
-    """Test setup_entity with empty name, MAC suffix enabled, but no friendly_name.
-
-    For empty-name entities, Python passes 0 and C++ calculates the hash
-    at runtime. In this case C++ will hash the empty friendly_name
-    (bug-for-bug compatibility).
-    """
-
-    # Set up CORE.config with name_add_mac_suffix enabled
-    CORE.config = {"name_add_mac_suffix": True}
-    # Set friendly_name to empty
-    CORE.friendly_name = ""
-
-    var = MockObj("sensor1")
-
-    config = {
-        CONF_NAME: "",
-        CONF_DISABLED_BY_DEFAULT: False,
-    }
-
-    await _setup_entity_impl(var, config, "sensor")
-
-    # For empty-name entities, Python stores hash 0 - C++ calculates hash at runtime
-    assert config.get("_entity_name") == ""
-    assert config.get("_entity_key") == 0
+@pytest.mark.parametrize("friendly_name", ["My Device", ""])
+async def test_entity_without_a_name_and_mac_suffix(friendly_name: str) -> None:
+    """The device adds the suffix to the friendly name, so the name is resolved there."""
+    await _setup_unnamed(friendly_name, True, None, [])
+    assert CORE.cpp_main_section.splitlines()[0] == (
+        f'sensor1->configure_entity_(ESPHOME_PSTR(""), 0, {_DISABLED_BY_DEFAULT});'
+        "  // disabled_by_default"
+    )
+    assert "EntityInfo" not in CORE.cpp_global_section
 
 
 @pytest.mark.asyncio
-async def test_setup_entity_empty_name_no_mac_suffix_no_friendly_name(
-    setup_test_environment: list[str],
-) -> None:
-    """Test setup_entity with empty name, no MAC suffix, and no friendly_name.
-
-    For empty-name entities, Python passes 0 and C++ calculates the hash
-    at runtime from the device name.
-    """
-
-    # No MAC suffix (either not set or False)
-    CORE.config = {}
-    # No friendly_name
-    CORE.friendly_name = ""
-    # Device name is set
-    CORE.name = "my-test-device"
-
-    var = MockObj("sensor1")
-
-    config = {
-        CONF_NAME: "",
-        CONF_DISABLED_BY_DEFAULT: False,
-    }
-
-    await _setup_entity_impl(var, config, "sensor")
-
-    # For empty-name entities, Python stores hash 0 - C++ calculates hash at runtime
-    assert config.get("_entity_name") == ""
-    assert config.get("_entity_key") == 0
+async def test_entity_without_a_name_on_an_unlisted_device() -> None:
+    """The name of a device an external component creates is only known at run time."""
+    await _setup_unnamed("My Device", False, _declared("sub_device"), [])
+    main = CORE.cpp_main_section
+    assert (
+        "sensor1->set_device_(sub_device);\nsensor1->configure_entity_(ESPHOME_PSTR"
+        in main
+    )
 
 
 def test_register_string_overflow() -> None:
@@ -947,7 +806,6 @@ async def test_setup_entity_with_entity_category(
     setup_test_environment: list[str],
 ) -> None:
     """Test entity_category is packed correctly through the full setup flow."""
-    added_expressions = setup_test_environment
     var = MockObj("sensor1")
     config = {
         CONF_NAME: "Temperature",
@@ -956,15 +814,14 @@ async def test_setup_entity_with_entity_category(
     }
     await _setup_entity_impl(var, config, "sensor")
     finalize_entity_strings(var, config)
-    packed = _extract_packed_value(added_expressions)
+    packed = _info(var).fields
     assert packed != 0
-    assert "category:diagnostic" in added_expressions[0]
+    assert "category:diagnostic" in _info(var).comment
 
 
 @pytest.mark.asyncio
 async def test_setup_entity_direct_call(setup_test_environment: list[str]) -> None:
     """Test setup_entity in direct call mode (legacy / backward compat)."""
-    added_expressions = setup_test_environment
 
     var = MockObj("camera1")
     config = {
@@ -976,9 +833,8 @@ async def test_setup_entity_direct_call(setup_test_environment: list[str]) -> No
     # Direct call mode: await setup_entity(var, config, "camera")
     await setup_entity(var, config, "camera")
 
-    # Should have emitted configure_entity_
-    object_id = extract_object_id_from_expressions(added_expressions)
-    assert object_id == "my_camera"
+    # Should have emitted the record
+    assert _info(var).name == "My Camera"
 
     # Icon index should have been stored and finalized
     assert config.get("_entity_icon_idx", 0) > 0
@@ -987,7 +843,6 @@ async def test_setup_entity_direct_call(setup_test_environment: list[str]) -> No
 @pytest.mark.asyncio
 async def test_setup_entity_decorator_mode(setup_test_environment: list[str]) -> None:
     """Test setup_entity in decorator mode."""
-    added_expressions = setup_test_environment
 
     body_called = False
 
@@ -1005,8 +860,7 @@ async def test_setup_entity_decorator_mode(setup_test_environment: list[str]) ->
     await my_setup(var, config)
 
     assert body_called
-    object_id = extract_object_id_from_expressions(added_expressions)
-    assert object_id == "temperature"
+    assert _info(var).name == "Temperature"
 
 
 # Tests for finalize_entity_strings packing
@@ -1018,21 +872,9 @@ async def test_setup_entity_decorator_mode(setup_test_environment: list[str]) ->
 # via the native API.
 
 
-def _extract_packed_value(expressions: list[str]) -> int:
-    """Extract the third argument (packed value) from a configure_entity_() call."""
-    for expr in expressions:
-        if "configure_entity_" in expr:
-            # Match the last integer argument before the closing ");"
-            match = re.search(r",\s*(\d+)\s*\)", expr)
-            if match:
-                return int(match.group(1))
-    raise AssertionError("No configure_entity_ call found")
-
-
 @pytest.mark.asyncio
 async def test_finalize_no_flags(setup_test_environment: list[str]) -> None:
     """Test entity with no special flags — packed value is 0, no comment."""
-    added_expressions = setup_test_environment
     var = MockObj("sensor1")
     config = {
         CONF_NAME: "Test",
@@ -1040,17 +882,15 @@ async def test_finalize_no_flags(setup_test_environment: list[str]) -> None:
     }
     await _setup_entity_impl(var, config, "sensor")
     finalize_entity_strings(var, config)
-    packed = _extract_packed_value(added_expressions)
+    packed = _info(var).fields
     assert packed == 0
-    assert "//" not in added_expressions[0]
-    # Names go through ESPHOME_PSTR so they stay in flash on ESP8266
-    assert 'ESPHOME_PSTR("Test")' in added_expressions[0]
+    assert _info(var).comment == ""
+    assert _info(var).name == "Test"
 
 
 @pytest.mark.asyncio
 async def test_finalize_internal(setup_test_environment: list[str]) -> None:
     """Test entity with internal=True packs the internal flag."""
-    added_expressions = setup_test_environment
     var = MockObj("sensor1")
     config = {
         CONF_NAME: "Test",
@@ -1059,9 +899,9 @@ async def test_finalize_internal(setup_test_environment: list[str]) -> None:
     }
     await _setup_entity_impl(var, config, "sensor")
     finalize_entity_strings(var, config)
-    packed = _extract_packed_value(added_expressions)
+    packed = _info(var).fields
     assert packed != 0
-    assert "// internal" in added_expressions[0]
+    assert _info(var).comment == "internal"
 
 
 @pytest.mark.asyncio
@@ -1069,7 +909,6 @@ async def test_finalize_disabled_by_default(
     setup_test_environment: list[str],
 ) -> None:
     """Test entity with disabled_by_default=True packs the flag."""
-    added_expressions = setup_test_environment
     var = MockObj("sensor1")
     config = {
         CONF_NAME: "Test",
@@ -1077,9 +916,9 @@ async def test_finalize_disabled_by_default(
     }
     await _setup_entity_impl(var, config, "sensor")
     finalize_entity_strings(var, config)
-    packed = _extract_packed_value(added_expressions)
+    packed = _info(var).fields
     assert packed != 0
-    assert "// disabled_by_default" in added_expressions[0]
+    assert _info(var).comment == "disabled_by_default"
 
 
 @pytest.mark.asyncio
@@ -1087,7 +926,6 @@ async def test_finalize_entity_category(
     setup_test_environment: list[str],
 ) -> None:
     """Test entity_category values are packed and described in comment."""
-    added_expressions = setup_test_environment
     var = MockObj("sensor1")
 
     # Test diagnostic
@@ -1098,12 +936,12 @@ async def test_finalize_entity_category(
     }
     await _setup_entity_impl(var, config, "sensor")
     finalize_entity_strings(var, config)
-    packed_diag = _extract_packed_value(added_expressions)
+    packed_diag = _info(var).fields
     assert packed_diag != 0
-    assert "category:diagnostic" in added_expressions[0]
+    assert "category:diagnostic" in _info(var).comment
 
     # Test config — different packed value
-    added_expressions.clear()
+    var = MockObj("sensor2")
     config2 = {
         CONF_NAME: "Test2",
         CONF_DISABLED_BY_DEFAULT: False,
@@ -1111,10 +949,10 @@ async def test_finalize_entity_category(
     }
     await _setup_entity_impl(var, config2, "sensor")
     finalize_entity_strings(var, config2)
-    packed_cfg = _extract_packed_value(added_expressions)
+    packed_cfg = _info(var).fields
     assert packed_cfg != 0
     assert packed_cfg != packed_diag
-    assert "category:config" in added_expressions[0]
+    assert "category:config" in _info(var).comment
 
 
 @pytest.mark.asyncio
@@ -1122,7 +960,6 @@ async def test_finalize_string_indices(
     setup_test_environment: list[str],
 ) -> None:
     """Test device_class, unit_of_measurement, and icon produce non-zero packed value."""
-    added_expressions = setup_test_environment
     var = MockObj("sensor1")
     config = {
         CONF_NAME: "Test",
@@ -1135,9 +972,9 @@ async def test_finalize_string_indices(
     setup_device_class(config)
     setup_unit_of_measurement(config)
     finalize_entity_strings(var, config)
-    packed = _extract_packed_value(added_expressions)
+    packed = _info(var).fields
     assert packed != 0
-    comment = added_expressions[0]
+    comment = _info(var).comment
     assert "dc:temperature" in comment
     assert "uom:°C" in comment
     assert "icon:mdi:thermometer" in comment
@@ -1148,7 +985,6 @@ async def test_finalize_all_fields(
     setup_test_environment: list[str],
 ) -> None:
     """Test all fields set: flags, string indices, and comment."""
-    added_expressions = setup_test_environment
     var = MockObj("sensor1")
     config = {
         CONF_NAME: "Test",
@@ -1163,12 +999,12 @@ async def test_finalize_all_fields(
     setup_device_class(config)
     setup_unit_of_measurement(config)
     finalize_entity_strings(var, config)
-    packed = _extract_packed_value(added_expressions)
+    packed = _info(var).fields
     assert packed != 0
     # Verify comment contains all flags with actual string values
-    comment_line = added_expressions[0]
+    comment_line = _info(var).comment
     assert (
-        "// internal, disabled_by_default, category:diagnostic,"
+        "internal, disabled_by_default, category:diagnostic,"
         " dc:temperature, uom:°C, icon:mdi:thermometer" in comment_line
     )
 
@@ -1178,7 +1014,6 @@ async def test_finalize_comment_sanitization(
     setup_test_environment: list[str],
 ) -> None:
     """Test that user strings in comments are sanitized against injection."""
-    added_expressions = setup_test_environment
     var = MockObj("sensor1")
     config = {
         CONF_NAME: "Test",
@@ -1188,12 +1023,12 @@ async def test_finalize_comment_sanitization(
     }
     await _setup_entity_impl(var, config, "sensor")
     finalize_entity_strings(var, config)
-    comment_line = added_expressions[0]
+    comment_line = _info(var).comment
     # Backslash must be replaced to prevent line splice
     assert "\\" not in comment_line
     assert "mdi:evil/" in comment_line
 
-    added_expressions.clear()
+    var = MockObj("sensor2")
     config2 = {
         CONF_NAME: "Test2",
         CONF_DISABLED_BY_DEFAULT: False,
@@ -1201,9 +1036,8 @@ async def test_finalize_comment_sanitization(
     }
     await _setup_entity_impl(var, config2, "sensor")
     finalize_entity_strings(var, config2)
-    comment_line = added_expressions[0]
-    # Newline must be replaced to prevent breaking out of comment
-    assert "\n" not in comment_line
+    comment_line = _info(var).comment
+    # A newline would end the match before the text that follows it
     assert "INJECTED_CODE" in comment_line  # still visible but safe in comment
 
 

@@ -16,6 +16,9 @@ static_assert(std::is_same_v<decltype(std::declval<const EntityBase &>().get_nam
 
 class TestEntity : public EntityBase {
  public:
+  using EntityBase::configure_entity_;
+  using EntityBase::set_entity_info_;
+  const EntityInfo *info() const { return this->info_; }
   void configure(const char *name, uint32_t entity_key) { this->configure_entity_(name, entity_key, 0); }
   uint32_t legacy_hash() const {
 #pragma GCC diagnostic push
@@ -35,6 +38,63 @@ TEST(EntityBaseName, PrecomputedKeyIsKept) {
   TestEntity entity;
   entity.configure("Living Room Temp", 0x1234);
   EXPECT_EQ(entity.get_entity_key(), 0x1234u);
+}
+
+TEST(EntityInfo, EntityWithoutARecord) {
+  TestEntity entity;
+  EXPECT_TRUE(entity.name_equals(StringRef("")));
+  EXPECT_FALSE(entity.has_own_name());
+  EXPECT_EQ(entity.get_entity_key(), 0u);
+  EXPECT_FALSE(entity.is_internal());
+  EXPECT_EQ(entity.get_entity_category(), ENTITY_CATEGORY_NONE);
+}
+
+TEST(EntityInfo, ConstantRecordIsUsedInPlace) {
+  static const EntityInfo INFO{{"Name", 4},
+                               0x1234,
+                               1UL << ENTITY_FIELD_INTERNAL_SHIFT | 1UL << ENTITY_FIELD_DISABLED_BY_DEFAULT_SHIFT |
+                                   ENTITY_CATEGORY_DIAGNOSTIC << ENTITY_FIELD_ENTITY_CATEGORY_SHIFT};
+  TestEntity entity;
+  entity.set_entity_info_(&INFO);
+  EXPECT_EQ(entity.info(), &INFO);
+  EXPECT_TRUE(entity.name_equals(StringRef("Name")));
+  EXPECT_TRUE(entity.has_own_name());
+  EXPECT_EQ(entity.get_entity_key(), 0x1234u);
+  EXPECT_TRUE(entity.is_internal());
+  EXPECT_TRUE(entity.is_disabled_by_default());
+  EXPECT_EQ(entity.get_entity_category(), ENTITY_CATEGORY_DIAGNOSTIC);
+  // set_internal() changes the entity, not its record
+  entity.set_internal(false);
+  EXPECT_FALSE(entity.is_internal());
+  EXPECT_EQ(entity.info(), &INFO);
+}
+
+// External components rename entities at run time; every rename must reuse the one allocation
+TEST(EntityInfo, RenamingReusesTheRamRecord) {
+  static const EntityInfo INFO{{"Name", 4}, 0x1234, 0};
+  TestEntity entity;
+  entity.set_entity_info_(&INFO);
+  entity.configure_entity_("First", 0, 1UL << ENTITY_FIELD_INTERNAL_SHIFT);
+  const EntityInfo *ram = entity.info();
+  EXPECT_NE(ram, &INFO);
+  EXPECT_TRUE(entity.is_internal());
+  entity.configure_entity_("Second", 7, 0);
+  EXPECT_EQ(entity.info(), ram);
+  EXPECT_TRUE(entity.name_equals(StringRef("Second")));
+  EXPECT_EQ(entity.get_entity_key(), 7u);
+  EXPECT_FALSE(entity.is_internal());
+  EXPECT_TRUE(StringRef("Name") == StringRef(INFO.name.progmem_ptr(), INFO.name.size()));
+}
+
+// A constant record after a run-time one must not be written to by the next rename
+TEST(EntityInfo, RenamingAfterAConstantRecordCopiesIt) {
+  static const EntityInfo INFO{{"Name", 4}, 0x1234, 0};
+  TestEntity entity;
+  entity.configure_entity_("First", 0, 0);
+  entity.set_entity_info_(&INFO);
+  entity.configure_entity_("Second", 7, 0);
+  EXPECT_NE(entity.info(), &INFO);
+  EXPECT_EQ(INFO.key, 0x1234u);
 }
 
 // get_object_id_hash() keeps its legacy value, rebuilt from the name, whatever the key is

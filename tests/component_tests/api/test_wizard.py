@@ -19,6 +19,7 @@ from esphome.core import CORE, ID
 from esphome.cpp_generator import MockObjClass
 from esphome.helpers import fnv1_hash, fnv1_hash_name, fnv1a_32bit_hash, zstd_module
 from tests.component_tests.helpers import get_define_value
+from tests.testing_helpers import get_entity_info
 
 ESP32_HEADER = """
     esphome:
@@ -770,13 +771,8 @@ def blob_in(main_cpp: str) -> bytes:
 
 
 def entity_hash(main_cpp: str, variable: str) -> int:
-    """The key the generated code passes to configure_entity_, which ListEntities then sends."""
-    match = re.search(
-        rf'esphome::Application::configure_switch\({variable}, ESPHOME_PSTR\("[^"]*"\), (\d+)(?:UL)?, \d+\)',
-        main_cpp,
-    )
-    assert match is not None, variable
-    return int(match.group(1))
+    """The key in the entity's generated record, which ListEntities sends."""
+    return get_entity_info(main_cpp, variable).key
 
 
 def test_the_blob_is_the_exact_json_document(

@@ -14,9 +14,11 @@ from esphome.const import (
     CONF_CLUSTER,
     CONF_DEVICE_CLASS,
     CONF_DEVICE_ID,
+    CONF_DEVICES,
     CONF_DISABLED_BY_DEFAULT,
     CONF_ENDPOINT,
     CONF_ENTITY_CATEGORY,
+    CONF_ESPHOME,
     CONF_ICON,
     CONF_ID,
     CONF_INTERNAL,
@@ -24,6 +26,7 @@ from esphome.const import (
     CONF_MIN_TEMPERATURE,
     CONF_MQTT_ID,
     CONF_NAME,
+    CONF_NAME_ADD_MAC_SUFFIX,
     CONF_PLATFORM,
     CONF_REPORT,
     CONF_SORTING_GROUP_ID,
@@ -49,6 +52,7 @@ from esphome.core.config import (
     UNIT_OF_MEASUREMENT_MAX_LENGTH,
 )
 from esphome.cpp_generator import (
+    ArrayInitializer,
     LambdaExpression,
     MockObj,
     MockObjClass,
@@ -58,10 +62,13 @@ from esphome.cpp_generator import (
     get_variable,
     progmem_lookup_table,
     register_indexed_string,
+    require_static_address,
+    shared_progmem_array,
+    shared_progmem_string,
 )
 from esphome.cpp_types import TEMPERATURE_UNITS
 import esphome.final_validate as fv
-from esphome.helpers import cpp_string_escape, fnv1_hash_name, sanitize, snake_case
+from esphome.helpers import fnv1_hash_name, sanitize, snake_case
 from esphome.loader import get_component, get_platform
 from esphome.schema_extractors import SCHEMA_EXTRACT, schema_extractor
 from esphome.types import ConfigType, EntityMetadata, Expression, SafeExpType
@@ -143,10 +150,8 @@ def validate_no_object_id_conflicts(
 _KEY_DC_IDX = "_entity_dc_idx"
 _KEY_UOM_IDX = "_entity_uom_idx"
 _KEY_ICON_IDX = "_entity_icon_idx"
-_KEY_ENTITY_NAME = "_entity_name"
-_KEY_ENTITY_KEY = "_entity_key"
 
-# Bit layout for entity_fields in configure_entity_().
+# Bit layout of EntityInfo::fields.
 # Keep in sync with ENTITY_FIELD_*_SHIFT constants in esphome/core/entity_base.h
 _DC_SHIFT = 0
 _UOM_SHIFT = 8
@@ -154,6 +159,7 @@ _ICON_SHIFT = 16
 _INTERNAL_SHIFT = 24
 _DISABLED_BY_DEFAULT_SHIFT = 25
 _ENTITY_CATEGORY_SHIFT = 26
+_FALLBACK_NAME_SHIFT = 28
 
 # Private config keys for storing flags
 _KEY_INTERNAL = "_entity_internal"
@@ -161,6 +167,7 @@ _KEY_DISABLED_BY_DEFAULT = "_entity_disabled_by_default"
 _KEY_ENTITY_CATEGORY = "_entity_category"
 
 _APPLICATION = MockObj("esphome::Application", "::")
+_ENTITY_INFO = MockObj("esphome::EntityInfo")
 _KEY_APP_LIST = "_entity_app_list"
 
 # Maximum unique strings per category (8-bit index, 0 = not set)
@@ -318,18 +325,15 @@ def queue_entity_register(method_name: str, config: ConfigType) -> None:
 
 
 def finalize_entity_strings(var: MockObj, config: ConfigType) -> None:
-    """Emit the entity-registration / configure_entity_ tail.
+    """Emit the entity's constant EntityInfo record and the call that hands it over.
 
     Call this at the end of each component's setup function, after
     setup_entity() and any register_device_class/register_unit_of_measurement calls.
 
-    Emits ``Application::configure_<entity>(var, ...)`` and adds the entity to its ``App`` list
-    when queue_entity_register() was called for it, otherwise ``var->configure_entity_(...)``.
+    Emits ``Application::configure_<entity>(var, info)`` and adds the entity to its ``App`` list
+    when queue_entity_register() was called for it, otherwise ``var->set_entity_info_(info)``.
+    A name that is only known on the device is set there with ``var->configure_entity_(...)``.
     """
-    entity_name = RawExpression(
-        f"ESPHOME_PSTR({cpp_string_escape(config[_KEY_ENTITY_NAME])})"
-    )
-    entity_key = config[_KEY_ENTITY_KEY]
     dc_idx = config.get(_KEY_DC_IDX, 0)
     uom_idx = config.get(_KEY_UOM_IDX, 0)
     icon_idx = config.get(_KEY_ICON_IDX, 0)
@@ -346,31 +350,77 @@ def finalize_entity_strings(var: MockObj, config: ConfigType) -> None:
     )
     # Build inline comment describing the packed flags for readability
     comment = _describe_packed_flags(config, entity_category)
-    if (app_list := config.get(_KEY_APP_LIST)) is not None:
+    device = None
+    if device_id := config.get(CONF_DEVICE_ID):
+        device = CORE.variables[device_id]
+    name = config[CONF_NAME] or _fallback_name(config)
+    app_list = config.get(_KEY_APP_LIST)
+    if app_list is not None:
         app_lists.add_entity(app_list, var)
-        expr = getattr(_APPLICATION, f"configure_{app_list}")(
-            var, entity_name, entity_key, packed
-        )
+    if not name:
+        if device is not None:
+            add(var.set_device_(device))
+        expr = var.configure_entity_(RawExpression('ESPHOME_PSTR("")'), 0, packed)
     else:
-        expr = var.configure_entity_(entity_name, entity_key, packed)
+        if not config[CONF_NAME]:
+            packed |= 1 << _FALLBACK_NAME_SHIFT
+        info = _entity_info(var, name, packed, device)
+        if app_list is not None:
+            expr = getattr(_APPLICATION, f"configure_{app_list}")(var, info)
+        else:
+            expr = var.set_entity_info_(info)
     if comment:
         add(RawStatement(f"{expr};  // {comment}"))
     else:
         add(expr)
 
 
+def _entity_info(
+    var: MockObj, name: str, fields: int, device: MockObj | None
+) -> MockObj:
+    """Emit the constant EntityInfo record of ``var``."""
+    values = [
+        ArrayInitializer(shared_progmem_string(name), len(name.encode())),
+        fnv1_hash_name(name),
+        fields,
+    ]
+    if device is not None:
+        address = require_static_address(device, "to be used as an entity's device")
+        values.append(RawExpression(address))
+    # An array of one, so the record decays to the pointer the entity keeps
+    return shared_progmem_array(
+        f"{var}_info",
+        _ENTITY_INFO,
+        ArrayInitializer(ArrayInitializer(*values)),
+        share=False,
+        constexpr=False,
+    )
+
+
+def _fallback_name(config: ConfigType) -> str:
+    """Name of an entity without its own; empty when it is only known on the device."""
+    core_conf = (CORE.config or {}).get(CONF_ESPHOME, {})
+    if device_id := config.get(CONF_DEVICE_ID):
+        names = (
+            device[CONF_NAME]
+            for device in core_conf.get(CONF_DEVICES, ())
+            if device[CONF_ID].id == device_id.id
+        )
+        return next(names, "")
+    if core_conf.get(CONF_NAME_ADD_MAC_SUFFIX):
+        return ""
+    return get_base_entity_name("", CORE.friendly_name)
+
+
 def get_base_entity_name(
     name: str, friendly_name: str | None, device_name: str | None = None
 ) -> str:
-    """Return the base name whose hash becomes this entity's key on the device.
+    """Return the name of an entity, whose hash is its key: its own, then that of the
+    sub-device, then the friendly name, then the device name.
 
-    Follows the name selection in C++ EntityBase::configure_entity_() (entity_base.cpp):
-    entity name, then sub-device name, then friendly name, then the device name.
-
-    This is a config-time approximation for duplicate checking: when
-    name_add_mac_suffix is enabled the device appends the MAC suffix at runtime,
-    which is unknown here and identical for every entity on the device, so
-    ignoring it cannot change whether two entities collide with each other.
+    Follows the name selection in C++ EntityBase::configure_entity_() (entity_base.cpp),
+    except for the MAC suffix of name_add_mac_suffix, which only the device knows.
+    Duplicate checking ignores it, as it is the same for every entity on the device.
     """
     return name or device_name or friendly_name or CORE.name
 
@@ -428,19 +478,10 @@ async def _setup_entity_impl(var: MockObj, config: ConfigType, platform: str) ->
     """
     # Get device info if configured
     if device_id_obj := config.get(CONF_DEVICE_ID):
-        device: MockObj = await get_variable(device_id_obj)
-        add(var.set_device_(device))
+        # finalize_entity_strings() is not async and needs the device's variable
+        await get_variable(device_id_obj)
 
-    # Pre-compute entity name and entity key for configure_entity_()
-    # which is emitted later by finalize_entity_strings().
-    # For named entities: pre-compute the key from the raw entity name
-    # For empty-name entities: pass 0, C++ calculates the key at runtime from
-    # device name, friendly_name, or app name
-    entity_name = config[CONF_NAME]
-    entity_key = fnv1_hash_name(entity_name) if entity_name else 0
-    config[_KEY_ENTITY_NAME] = entity_name
-    config[_KEY_ENTITY_KEY] = entity_key
-    # Store flags for packing into configure_entity_()
+    # Store flags for packing in finalize_entity_strings()
     config[_KEY_DISABLED_BY_DEFAULT] = int(config[CONF_DISABLED_BY_DEFAULT])
     if CONF_INTERNAL in config:
         config[_KEY_INTERNAL] = int(config[CONF_INTERNAL])
@@ -936,7 +977,7 @@ def entity_duplicate_validator(
             # Use the device ID string directly for uniqueness
             device_id = device_id_obj.id
 
-        # Hash the same raw name the device hashes into the entity key at runtime.
+        # Hash the name the entity key is made from.
         # This handles empty names correctly by using device/friendly names.
         base_name = get_base_entity_name(entity_name, CORE.friendly_name, device_name)
         name_hash = fnv1_hash_name(base_name)

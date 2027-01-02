@@ -1,6 +1,7 @@
 """Tests for the text component."""
 
 from tests.component_tests.helpers import INTERNAL_BIT, extract_packed_value
+from tests.testing_helpers import get_entity_info
 
 
 def test_text_is_setup(generate_main):
@@ -28,10 +29,7 @@ def test_text_sets_mandatory_fields(generate_main):
     main_cpp = generate_main("tests/component_tests/text/test_text.yaml")
 
     # Then
-    assert (
-        'esphome::Application::configure_text(it_1, ESPHOME_PSTR("test 1 text"),'
-        in main_cpp
-    )
+    assert get_entity_info(main_cpp, "it_1").name == "test 1 text"
 
 
 def test_text_config_value_internal_set(generate_main):

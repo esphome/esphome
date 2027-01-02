@@ -14,8 +14,8 @@ namespace fs = std::filesystem;
 class TestSwitch : public Switch {
  public:
   void write_state(bool state) override {}
-  /// The preference key is derived from entity_key_; two instances with the same value share stored state.
-  void set_test_id(uint32_t hash) { this->entity_key_ = hash; }
+  /// The preference key is derived from the entity key; two instances with the same value share stored state.
+  void set_test_id(uint32_t hash) { this->configure_entity_("Test", hash, 0); }
 };
 
 class SwitchRestoreStorageTest : public ::testing::Test {

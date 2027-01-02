@@ -8,30 +8,17 @@ from esphome.config import Config
 from esphome.const import CONF_ID
 from esphome.core import ID
 from esphome.types import ConfigType
-from tests.testing_helpers import get_define_value  # noqa: F401  # re-exported for the component tests
+from tests.testing_helpers import (
+    get_define_value,  # noqa: F401  # re-exported for the component tests
+    get_entity_info,
+)
 
 INTERNAL_BIT = 1 << 24
 
 
 def extract_packed_value(main_cpp: str, var_name: str) -> int:
-    """Extract the packed-fields argument from the entity's configure call.
-
-    Matches ``var->configure_entity_(name, hash, packed)`` and the listed entities'
-    ``esphome::Application::configure_<entity>(var, name, hash, packed)``.
-    """
-    escaped_var = re.escape(var_name)
-    name_re = r'ESPHOME_PSTR\("(?:\\.|[^"\\])*"\)'
-    legacy_pattern = (
-        rf"{escaped_var}->configure_entity_\(" + name_re + r",\s*\w+,\s*(\d+)\)"
-    )
-    combined_pattern = (
-        rf"esphome::Application::configure_\w+\(\s*{escaped_var}\s*,\s*"
-        + name_re
-        + r",\s*\w+,\s*(\d+)\)"
-    )
-    match = re.search(combined_pattern, main_cpp) or re.search(legacy_pattern, main_cpp)
-    assert match, f"configure call not found for {var_name}"
-    return int(match.group(1))
+    """The packed fields of the entity's EntityInfo record."""
+    return get_entity_info(main_cpp, var_name).fields
 
 
 def static_function_body(main_cpp: str, name: str) -> str:

@@ -415,9 +415,8 @@ class Application {
   // For setup(): applies the EntityBase offset once instead of a literal per call
   // NOLINTBEGIN(bugprone-macro-parentheses)
 #define ENTITY_TYPE_(type, singular, plural, count, upper) \
-  static void __attribute__((noinline)) configure_##singular(type *obj, const char *name, uint32_t entity_key, \
-                                                             uint32_t entity_fields) { \
-    obj->configure_entity_(name, entity_key, entity_fields); \
+  static void __attribute__((noinline)) configure_##singular(type *obj, const EntityInfo *info) { \
+    obj->set_entity_info_(info); \
   }
 #define ENTITY_CONTROLLER_TYPE_(type, singular, plural, count, upper, callback) \
   ENTITY_TYPE_(type, singular, plural, count, upper)

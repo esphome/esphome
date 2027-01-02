@@ -12,8 +12,8 @@ from esphome.core import CORE, ID, EsphomeError
 from tests.testing_helpers import get_define_value
 
 _GROUPS = (
-    r"\{ProgmemStringRef::from_lit\(progmem_str\), 40\.0f\}, "
-    r"\{ProgmemStringRef::from_lit\(progmem_str_2\), 50\.0f\}"
+    r'\{ProgmemStringRef::from_lit\("Displayed Last"\), 40\.0f\}, '
+    r'\{ProgmemStringRef::from_lit\("Displayed First"\), 50\.0f\}'
 )
 _ENTITIES = (
     r"\{[^{}]*in_last__pstorage\), \(&web_server::SORTING_GROUPS\[0\]\), -10\.0f\}, "
@@ -33,7 +33,7 @@ def _table(main_cpp: str, name: str) -> str:
 
 
 @pytest.mark.parametrize(
-    ("yaml", "group_count", "entity_count", "groups", "entities", "strings"),
+    ("yaml", "group_count", "entity_count", "groups", "entities"),
     [
         # Groups in config order (not hash() values, which changed every run); entities point at
         # them, and the group names are shared PROGMEM strings on ESP8266
@@ -43,10 +43,6 @@ def _table(main_cpp: str, name: str) -> str:
             3,
             _GROUPS,
             _ENTITIES,
-            (
-                'progmem_str[] PROGMEM = "Displayed Last";',
-                'progmem_str_2[] PROGMEM = "Displayed First";',
-            ),
         ),
         # Weights without groups: an empty group table
         (
@@ -55,7 +51,6 @@ def _table(main_cpp: str, name: str) -> str:
             1,
             "",
             r"\{[^{}]*weight_only__pstorage\), nullptr, 5\.0f\}",
-            (),
         ),
         # An int id that is not a sorting group gives no group instead of failing codegen
         (
@@ -64,16 +59,14 @@ def _table(main_cpp: str, name: str) -> str:
             1,
             "",
             r"\{[^{}]*not_a_group__pstorage\), nullptr, 50\.0f\}",
-            (),
         ),
         # Groups without sorted entities: an empty entity table
         (
             "sorting_groups_only.yaml",
             1,
             0,
-            r"\{ProgmemStringRef::from_lit\(progmem_str\w*\), 50\.0f\}",
+            r'\{ProgmemStringRef::from_lit\("Only group"\), 50\.0f\}',
             "",
-            ('progmem_str[] PROGMEM = "Only group";',),
         ),
     ],
 )
@@ -85,16 +78,20 @@ def test_sorting_tables(
     entity_count: int,
     groups: str,
     entities: str,
-    strings: tuple[str, ...],
 ) -> None:
     """Both tables and their count defines come from the config."""
     main_cpp = generate_main(component_config_path(yaml))
 
     assert get_define_value("WEBSERVER_SORTING_GROUP_COUNT") == str(group_count)
     assert get_define_value("WEBSERVER_SORTING_ENTITY_COUNT") == str(entity_count)
-    for string in strings:
-        assert string in main_cpp
-    assert re.fullmatch(groups, _table(main_cpp, "SORTING_GROUPS"))
+    # The table names the shared array of each text
+    strings = dict(re.findall(r'(\w+)\[\] PROGMEM = (".*");', main_cpp))
+    table = re.sub(
+        r"progmem_str\w*",
+        lambda m: strings[m[0]],
+        _table(main_cpp, "SORTING_GROUPS"),
+    )
+    assert re.fullmatch(groups, table)
     assert re.fullmatch(entities, _table(main_cpp, "SORTING_ENTITIES"))
     assert f"static_assert(WEBSERVER_SORTING_GROUP_COUNT == {group_count}," in main_cpp
     assert (

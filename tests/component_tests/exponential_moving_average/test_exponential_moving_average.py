@@ -7,6 +7,7 @@ import pytest
 
 from esphome import config_validation as cv
 from esphome.components.exponential_moving_average.sensor import CONFIG_SCHEMA
+from tests.testing_helpers import get_entity_info
 
 
 def test_default_alpha_and_restore(
@@ -78,13 +79,10 @@ def test_properties_inherited_from_source(
 
     assert "ema_default->set_accuracy_decimals(2);" in main_cpp
     assert "ema_alpha->set_accuracy_decimals(3);" in main_cpp
-    default_line = next(
-        line for line in main_cpp.splitlines() if '"EMA Default"' in line
-    )
-    alpha_line = next(line for line in main_cpp.splitlines() if '"EMA Alpha"' in line)
-    assert "°C" in default_line
-    assert "temperature" in default_line
-    assert "K" in alpha_line
+    default = get_entity_info(main_cpp, "ema_default").comment
+    assert "uom:°C" in default
+    assert "dc:temperature" in default
+    assert "uom:K" in get_entity_info(main_cpp, "ema_alpha").comment
 
 
 def test_reset_action(

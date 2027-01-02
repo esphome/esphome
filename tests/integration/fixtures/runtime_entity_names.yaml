@@ -1,0 +1,18 @@
+esphome:
+  name: runtime-entity-names
+host:
+api:
+logger:
+
+external_components:
+  - source:
+      type: local
+      path: EXTERNAL_COMPONENT_PATH
+
+runtime_entity:
+  - boot_name: Named Before Setup
+  - boot_name: ""
+
+sensor:
+  - platform: template
+    name: Fixed Name

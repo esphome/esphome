@@ -419,9 +419,9 @@ def _validate_wizard_entity_exposed(value: ID) -> ID:
     """Reject entities that are internal, as they are not exposed over the API, have no name, or
     are of a platform the wizard does not know.
 
-    The key a client knows an entity by is a hash of its name. Without a name of its own, the
-    device works the name out at runtime from its friendly name, which can add the MAC address,
-    so the key cannot be known when the wizard is built.
+    The key a client knows an entity by is a hash of its name. Without a name of its own, that is
+    the friendly name, to which the device can add its MAC address, so the key may not be known
+    when the wizard is built.
     """
     _, declaration = _wizard_input_declaration(fv.full_config.get(), value)
     if declaration.get(CONF_INTERNAL, False):
@@ -431,7 +431,7 @@ def _validate_wizard_entity_exposed(value: ID) -> ID:
         )
     if not declaration.get(CONF_NAME):
         raise cv.Invalid(
-            f"Entity '{value.id}' has no name of its own, so its key is not known "
+            f"Entity '{value.id}' has no name of its own, so its key may not be known "
             "when the wizard is built. Give it a name to use it in the wizard"
         )
     if _wizard_entity_platform(fv.full_config.get(), value) is None:
