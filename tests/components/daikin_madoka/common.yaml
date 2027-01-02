@@ -12,3 +12,4 @@ climate:
     name: "Madoka Climate"
     ble_client_id: madoka_climate
     update_interval: 15s
+    diagnostics: true

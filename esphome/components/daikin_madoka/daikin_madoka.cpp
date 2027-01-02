@@ -13,15 +13,10 @@ using namespace esphome::climate;
 
 ESPHOME_LOG_TAG(TAG, "daikin_madoka");
 
-static constexpr uint16_t CMD_GET_SETTING_STATUS = 0x0020;
 static constexpr uint16_t CMD_SET_SETTING_STATUS = 0x4020;
-static constexpr uint16_t CMD_GET_OPERATION_MODE = 0x0030;
 static constexpr uint16_t CMD_SET_OPERATION_MODE = 0x4030;
-static constexpr uint16_t CMD_GET_SETPOINT = 0x0040;
 static constexpr uint16_t CMD_SET_SETPOINT = 0x4040;
-static constexpr uint16_t CMD_GET_FAN_SPEED = 0x0050;
 static constexpr uint16_t CMD_SET_FAN_SPEED = 0x4050;
-static constexpr uint16_t CMD_GET_SENSOR_INFORMATION = 0x0110;
 static constexpr uint16_t CMD_SET_FLAG = 0x4000;
 
 // Indexed by the device's operation mode byte
@@ -35,8 +30,6 @@ static constexpr uint32_t POST_MODE_READ_DELAY_MS = 2000;
 void DaikinMadoka::dump_config() { LOG_CLIMATE(TAG, "Daikin Madoka Climate Controller", this); }
 
 // Replies arrive in order, so the last one, SENSOR_INFORMATION, ends the poll and publishes at once
-static constexpr std::array<uint16_t, 5> POLL_CMDS{CMD_GET_SETTING_STATUS, CMD_GET_OPERATION_MODE, CMD_GET_SETPOINT,
-                                                   CMD_GET_FAN_SPEED, CMD_GET_SENSOR_INFORMATION};
 static constexpr std::array<uint8_t, 2> NO_ARGS{0x00, 0x00};
 
 static uint32_t get_command_cooldown(uint16_t cmd) {
@@ -141,6 +134,9 @@ void DaikinMadoka::gap_event_handler(esp_gap_ble_cb_event_t event, esp_ble_gap_c
     case ESP_GAP_BLE_AUTH_CMPL_EVT: {
       if (!this->parent()->check_addr(param->ble_security.auth_cmpl.bd_addr))
         return;
+#ifdef USE_DAIKIN_MADOKA_DIAGNOSTICS
+      this->interrupt_diagnostics_();
+#endif
       if (!param->ble_security.auth_cmpl.success) {
         ESP_LOGW(TAG, "Authentication failed, reason: 0x%x", param->ble_security.auth_cmpl.fail_reason);
         this->fail_connection_(LOG_STR("Pairing failed"));
@@ -167,6 +163,9 @@ void DaikinMadoka::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t
                                        esp_ble_gattc_cb_param_t *param) {
   switch (event) {
     case ESP_GATTC_DISCONNECT_EVT: {
+#ifdef USE_DAIKIN_MADOKA_DIAGNOSTICS
+      this->interrupt_diagnostics_();
+#endif
       this->cancel_timeout(POST_MODE_READ_TIMEOUT_ID);
       this->notify_handle_ = 0;
       this->wwr_handle_ = 0;
@@ -327,18 +326,24 @@ void DaikinMadoka::send_next_query_() {
 
 bool DaikinMadoka::write_query_(const Query &query) {
   static_assert(MAX_QUERY_ARGS + MESSAGE_HEADER_SIZE <= MAX_CHUNK_SIZE - 1, "A query must fit in one chunk");
+  return this->write_frame_(query.cmd, query.args);
+}
+
+bool DaikinMadoka::write_frame_(uint16_t id, std::span<const uint8_t> args) {
+  if (args.size() + MESSAGE_HEADER_SIZE > MAX_CHUNK_PAYLOAD)
+    return false;
   // Chunk id 0, then the message: length, reserved byte, command, args
   std::array<uint8_t, MAX_CHUNK_SIZE> frame;
-  const uint8_t msg_len = MESSAGE_HEADER_SIZE + query.args.size();
-  const auto cmd = decode_value<uint16_t>(query.cmd);
+  const uint8_t msg_len = MESSAGE_HEADER_SIZE + args.size();
+  const auto cmd = decode_value<uint16_t>(id);
   frame[0] = 0;
   frame[1] = msg_len;
   frame[2] = 0;
   frame[3] = cmd[0];
   frame[4] = cmd[1];
-  std::copy(query.args.begin(), query.args.end(), frame.begin() + 1 + MESSAGE_HEADER_SIZE);
+  std::copy(args.begin(), args.end(), frame.begin() + 1 + MESSAGE_HEADER_SIZE);
 
-  ESP_LOGV(TAG, "Writing query. ID: 0x%04X, len: %u", query.cmd, msg_len + 1);
+  ESP_LOGV(TAG, "Writing query. ID: 0x%04X, len: %u", id, msg_len + 1);
   ESP_LOGV_HEX(TAG, frame.data(), msg_len + 1, MAX_CHUNK_SIZE, "%s");
 
   return this->parent_->write_char(this->wwr_handle_, frame.data(), msg_len + 1);
@@ -361,6 +366,10 @@ void DaikinMadoka::parse_cb_(std::span<const uint8_t> msg) {
   ESP_LOGV(TAG, "Parsing message. ID: 0x%04X, len: %u", message_function_id(msg), msg.size());
   ESP_LOGV_HEX(TAG, msg.data(), msg.size(), 256, "%s");
 
+#ifdef USE_DAIKIN_MADOKA_DIAGNOSTICS
+  if (this->reading_diagnostics_ && !this->diagnostics_interrupted_)
+    this->collect_diagnostics_(msg);
+#endif
   switch (message_function_id(msg)) {
     case CMD_GET_SETTING_STATUS: {
       if (auto value = find_arg(msg, 0x20); value.size() == 1) {

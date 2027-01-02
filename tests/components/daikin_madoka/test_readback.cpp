@@ -52,9 +52,12 @@ class PollingComponent : public esphome::PollingComponent {
 }  // namespace esphome::daikin_madoka
 
 #define DAIKIN_MADOKA_TEST_BLE
+#define USE_DAIKIN_MADOKA_DIAGNOSTICS
 #define USE_ESP32
 // NOLINTNEXTLINE(bugprone-suspicious-include): run the ESP32 driver against the host BLE double.
 #include "esphome/components/daikin_madoka/daikin_madoka.cpp"
+// NOLINTNEXTLINE(bugprone-suspicious-include): run the ESP32 driver against the host BLE double.
+#include "esphome/components/daikin_madoka/daikin_madoka_diagnostics.cpp"
 #undef USE_ESP32
 #undef DAIKIN_MADOKA_TEST_BLE
 
@@ -122,6 +125,54 @@ class MadokaReadback : public ::testing::Test {
     this->notify(CMD_GET_SENSOR_INFORMATION, 0x40, 22);
   }
 };
+
+TEST_F(MadokaReadback, DiagnosticsRequireOptInAndOnlyAllowNamedReads) {
+  EXPECT_FALSE(this->unit_.begin_diagnostics("status"));
+  this->unit_.enable_diagnostics();
+  EXPECT_FALSE(this->unit_.begin_diagnostics("0x4112"));
+  EXPECT_FALSE(this->unit_.begin_diagnostics("reset"));
+  this->expect_commands({});
+  ASSERT_TRUE(this->unit_.begin_diagnostics("status"));
+  EXPECT_FALSE(this->unit_.begin_diagnostics("climate"));
+  this->expect_commands({0x0100});
+  this->notify(0x0112, 0x40, 4);
+  this->notify(0x0100, 0x62, 1);
+  EXPECT_EQ(this->unit_.end_diagnostics(), "0100,62=01;");
+  EXPECT_EQ(this->unit_.end_diagnostics(), "no_reply");
+}
+
+TEST_F(MadokaReadback, DiagnosticFailureDoesNotBlockNormalPolling) {
+  this->unit_.enable_diagnostics();
+  this->client_.accept = false;
+  EXPECT_FALSE(this->unit_.begin_diagnostics("hours_all"));
+  this->client_.accept = true;
+  this->unit_.update();
+  this->unit_.advance(300);
+  this->expect_poll();
+  ASSERT_TRUE(this->unit_.begin_diagnostics("hours_all"));
+  this->expect_commands({0x0112});
+  this->notify(0x0112, 0x40, 0);
+  EXPECT_EQ(this->unit_.end_diagnostics(), "0112,40=invalid;");
+}
+
+TEST_F(MadokaReadback, DiagnosticResultsAreBoundedAndExpire) {
+  this->unit_.enable_diagnostics();
+  ASSERT_TRUE(this->unit_.begin_diagnostics("maintenance"));
+  this->notify(0x0130, 0x42, 123);
+  EXPECT_EQ(this->unit_.end_diagnostics(), "0130;");
+  this->unit_.advance(100);
+  ASSERT_TRUE(this->unit_.begin_diagnostics("status"));
+  for (int i = 0; i < 80; ++i)
+    this->notify(0x0100, 0x62, 2);
+  EXPECT_EQ(this->unit_.end_diagnostics(), "overflow");
+  this->unit_.advance(100);
+  ASSERT_TRUE(this->unit_.begin_diagnostics("mode"));
+  this->unit_.advance(10000);
+  ASSERT_TRUE(this->unit_.begin_diagnostics("climate"));
+  esp_ble_gattc_cb_param_t event{};
+  this->unit_.gattc_event_handler(ESP_GATTC_DISCONNECT_EVT, 0, &event);
+  EXPECT_EQ(this->unit_.end_diagnostics(), "disconnected");
+}
 
 TEST_F(MadokaReadback, FollowUpPublishesTheNewModeAfterAStaleFirstReply) {
   std::vector<climate::ClimateMode> published;
