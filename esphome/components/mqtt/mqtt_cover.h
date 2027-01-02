@@ -25,6 +25,11 @@ class MQTTCoverComponent final : public mqtt::MQTTComponent {
   bool send_initial_state() override;
 
   bool publish_state();
+  /// From the cover's listener block, which also runs before setup(); internal companions never send.
+  void on_cover_state() {
+    if (this->can_publish_state_())
+      this->publish_state();
+  }
 
   void dump_config() override;
 #ifdef USE_MQTT_COVER_JSON

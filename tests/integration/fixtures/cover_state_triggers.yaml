@@ -34,6 +34,12 @@ cover:
       - logger.log: "TRIG closing"
     on_idle:
       - logger.log: "TRIG idle"
+  # A follower entry in the door's listener block, run after the door's own triggers
+  - platform: copy
+    name: "Door copy"
+    source_id: door
+    on_opening:
+      - logger.log: "COPY opening"
 
 button:
   - platform: template

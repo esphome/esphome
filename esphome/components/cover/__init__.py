@@ -191,16 +191,29 @@ def cover_schema(
     return _COVER_SCHEMA.extend(schema)
 
 
+STATE_LISTENERS = cg.EntityListeners(Cover, "state_callback_", [])
+
+
+# Run a call (built with parent_ref) or method=(obj, Class, "name") on each published state, from flash
+register_state_listener = STATE_LISTENERS.register
+
+
 @setup_entity("cover")
 async def setup_cover_core_(var: MockObj, config: ConfigType) -> None:
     setup_device_class(config)
 
     await automation.build_grouped_callback_automations(
-        var, config, "add_on_state_callback", _STATE_AUTOMATIONS
+        var, config, STATE_LISTENERS, _STATE_AUTOMATIONS
     )
 
-    mqtt_ = await entity_helpers.setup_entity_integrations(var, config)
-    if mqtt_ is not None:
+    if (
+        mqtt_ := await entity_helpers.setup_entity_integrations(var, config)
+    ) is not None:
+        from esphome.components import mqtt
+
+        mqtt.register_companion_listener(
+            STATE_LISTENERS, var, mqtt_, mqtt.MQTTCoverComponent, "on_cover_state"
+        )
         if (position_state_topic := config.get(CONF_POSITION_STATE_TOPIC)) is not None:
             cg.add(mqtt_.set_custom_position_state_topic(position_state_topic))
         if (
