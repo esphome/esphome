@@ -1,0 +1,28 @@
+esphome:
+  name: test
+
+esp32:
+  board: esp32-c3-devkitm-1
+  framework:
+    type: esp-idf
+
+wifi:
+  ssid: MySSID
+  password: password1
+
+http_request:
+  buffer_size_tx: 2048
+
+uart:
+  - id: uart_bus
+    rx_pin: GPIO20
+    tx_pin: GPIO21
+    baud_rate: 115200
+    rx_buffer_size: 2048
+
+emontx:
+  uart_id: uart_bus
+
+update:
+  - platform: emontx
+    name: emonTx firmware

@@ -53,6 +53,9 @@ using web_server_base::write_stream_head;
 #ifndef HTTPD_403
 #define HTTPD_403 "403 Forbidden"
 #endif
+#ifndef HTTPD_405
+#define HTTPD_405 "405 Method Not Allowed"
+#endif
 #ifndef HTTPD_409
 #define HTTPD_409 "409 Conflict"
 #endif
@@ -77,6 +80,7 @@ static constexpr size_t RECV_CHUNK_SIZE = 1460;
 static constexpr size_t YIELD_INTERVAL_BYTES = 16 * 1024;  // Yield every 16KB to prevent watchdog
 
 // Answers a failed httpd_req_recv(): 408 on a timeout, 400 on a closed connection or socket error.
+// Only for a request not yet answered; a second response would resend stale headers.
 static esp_err_t send_recv_error(httpd_req_t *r, int recv_len) {
   const bool timeout = recv_len == HTTPD_SOCK_ERR_TIMEOUT;
   httpd_resp_send_err(r, timeout ? HTTPD_408_REQ_TIMEOUT : HTTPD_400_BAD_REQUEST, nullptr);
@@ -463,16 +467,31 @@ esp_err_t AsyncWebServer::request_handler(httpd_req_t *r) {
   return static_cast<AsyncWebServer *>(r->user_ctx)->request_handler_(&req);
 }
 
-esp_err_t AsyncWebServer::request_handler_(AsyncWebServerRequest *request) const {
-  for (auto *handler : this->handlers_) {
-    if (handler->canHandle(request)) {
-      // At now process only basic requests.
-      // OTA requires multipart request support and handleUpload for it
-      handler->handleRequest(request);
-      return ESP_OK;
-    }
+AsyncWebHandler &AsyncWebServer::addHandler(AsyncWebHandler *handler) {
+  auto *link = &this->handlers_;
+  while (HandlerNode *node = link->load(std::memory_order_relaxed))
+    link = &node->next;
+  link->store(new HandlerNode{handler}, std::memory_order_release);
+  return *handler;
+}
+
+AsyncWebHandler *AsyncWebServer::find_handler_(AsyncWebServerRequest *request) const {
+  for (auto *node = this->handlers_.load(std::memory_order_acquire); node != nullptr;
+       node = node->next.load(std::memory_order_acquire)) {
+    if (node->handler->canHandle(request))
+      return node->handler;
   }
-  if (this->on_not_found_.fn_ != nullptr) {
+  return nullptr;
+}
+
+esp_err_t AsyncWebServer::request_handler_(AsyncWebServerRequest *request) const {
+  if (AsyncWebHandler *handler = this->find_handler_(request)) {
+    // At now process only basic requests.
+    // OTA requires multipart request support and handleUpload for it
+    handler->handleRequest(request);
+    return ESP_OK;
+  }
+  if (this->has_not_found_.load(std::memory_order_acquire)) {
     this->on_not_found_.call(request);
   } else {
     // An error return makes httpd close the socket without a reply
@@ -483,13 +502,7 @@ esp_err_t AsyncWebServer::request_handler_(AsyncWebServerRequest *request) const
 
 esp_err_t AsyncWebServer::handle_raw_body_(httpd_req_t *r, const char *content_type) {
   AsyncWebServerRequest req(r);
-  AsyncWebHandler *handler = nullptr;
-  for (auto *h : this->handlers_) {
-    if (h->canHandle(&req)) {
-      handler = h;
-      break;
-    }
-  }
+  AsyncWebHandler *handler = this->find_handler_(&req);
 
   if (handler == nullptr) {
     ESP_LOGW(TAG, "Unsupported content type: %s", content_type);
@@ -506,7 +519,7 @@ esp_err_t AsyncWebServer::handle_raw_body_(httpd_req_t *r, const char *content_t
       int recv_len = httpd_req_recv(r, buffer.get(), std::min(total - index, RECV_CHUNK_SIZE));
 
       if (recv_len <= 0)
-        return send_recv_error(r, recv_len);
+        return req.isSent() ? ESP_FAIL : send_recv_error(r, recv_len);
 
       handler->handleBody(&req, reinterpret_cast<uint8_t *>(buffer.get()), recv_len, index, total);
       index += recv_len;
@@ -557,6 +570,7 @@ StringRef AsyncWebServerRequest::url_to(std::span<char, URL_BUF_SIZE> buffer) co
 }
 
 void AsyncWebServerRequest::redirect(const char *url) {
+  this->sent_ = true;
   httpd_resp_set_status(*this, "302 Found");
   httpd_resp_set_hdr(*this, "Location", url);
   httpd_resp_set_hdr(*this, "Connection", "close");
@@ -564,6 +578,9 @@ void AsyncWebServerRequest::redirect(const char *url) {
 }
 
 void AsyncWebServerRequest::init_response_(AsyncWebServerResponse *rsp, int code, const char *content_type) {
+  // Only the inlined send(code, ...) passes no response; set here so each call site stays small
+  if (rsp == nullptr)
+    this->sent_ = true;
   // Set status code - use constants for common codes, default to 500 for unknown codes
   const char *status;
   switch (code) {
@@ -584,6 +601,9 @@ void AsyncWebServerRequest::init_response_(AsyncWebServerResponse *rsp, int code
       break;
     case 404:
       status = HTTPD_404;
+      break;
+    case 405:
+      status = HTTPD_405;
       break;
     case 409:
       status = HTTPD_409;
@@ -615,6 +635,7 @@ void AsyncWebServerRequest::init_response_(AsyncWebServerResponse *rsp, int code
 }
 
 void AsyncWebServerRequest::send(AsyncWebServerResponse *response) {
+  this->sent_ = true;
   DefaultHeaders::Instance().apply_(*this, response->replaced_defaults_);
   httpd_resp_send(*this, response->get_content_data(), response->get_content_size());
 }
@@ -822,7 +843,8 @@ bool AsyncWebServerRequest::authenticate(const char *username, const char *passw
 #endif  // USE_WEBSERVER_AUTH_DIGEST
 }
 
-void AsyncWebServerRequest::requestAuthentication() const {
+void AsyncWebServerRequest::requestAuthentication() {
+  this->sent_ = true;
   httpd_resp_set_hdr(*this, "Connection", "keep-alive");
 #ifdef USE_WEBSERVER_AUTH_DIGEST
   // Issue a fresh random nonce and opaque. The nonce is not stored, so this is stateless and
@@ -948,6 +970,7 @@ void AsyncResponseStream::printf(const char *fmt, ...) {
 
 void AsyncStreamResponse::begin(AsyncWebServerRequest *request, const char *status, const char *content_type,
                                 std::span<const HttpHeader> headers, const char *body) {
+  request->sent_ = true;
   httpd_req_t *req = *request;
 #ifdef USE_WEBSERVER_SSL
   // Streams send straight to the socket, which would bypass TLS; only an HTTPS server has a global transport context.
@@ -1171,13 +1194,7 @@ esp_err_t AsyncWebServer::handle_multipart_upload_(httpd_req_t *r, const char *c
   }
 
   AsyncWebServerRequest req(r);
-  AsyncWebHandler *handler = nullptr;
-  for (auto *h : this->handlers_) {
-    if (h->canHandle(&req)) {
-      handler = h;
-      break;
-    }
-  }
+  AsyncWebHandler *handler = this->find_handler_(&req);
 
   if (!handler) {
     ESP_LOGW(TAG, "No handler found for OTA request");
@@ -1221,11 +1238,12 @@ esp_err_t AsyncWebServer::handle_multipart_upload_(httpd_req_t *r, const char *c
     int recv_len = httpd_req_recv(r, buffer.get(), std::min(remaining, RECV_CHUNK_SIZE));
 
     if (recv_len <= 0)
-      return send_recv_error(r, recv_len);
+      return req.isSent() ? ESP_FAIL : send_recv_error(r, recv_len);
 
     if (reader->parse(buffer.get(), recv_len) != static_cast<size_t>(recv_len)) {
       ESP_LOGW(TAG, "Multipart parser error");
-      httpd_resp_send_err(r, HTTPD_400_BAD_REQUEST, nullptr);
+      if (!req.isSent())
+        httpd_resp_send_err(r, HTTPD_400_BAD_REQUEST, nullptr);
       return ESP_FAIL;
     }
 

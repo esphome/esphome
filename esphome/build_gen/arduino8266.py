@@ -168,8 +168,8 @@ _LWIP_VARIANTS = {
 }
 # The default is PIO_FRAMEWORK_ARDUINO_LWIP2_LOW_MEMORY's variant: upstream
 # has no branch for that spelling (it is the else), so any listed knob wins
-# over it -- sntp emits LOW_MEMORY while esp8266 always emits
-# HIGHER_BANDWIDTH_LOW_FLASH, and the latter must win as under PlatformIO
+# over it -- a LOW_MEMORY flag from the user loses to the
+# HIGHER_BANDWIDTH_LOW_FLASH that esp8266 always emits, as under PlatformIO
 _LWIP_DEFAULT = _LwipVariant(536, 1, 0, "lwip2-536-feat")
 
 # Knob define -> MMU_* defines; first match wins, in insertion order (as
