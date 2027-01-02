@@ -210,7 +210,8 @@ void SpeakerMediaPlayer::watch_media_commands_() {
             publish_state();
           }
 #endif
-          if ((this->media_pipeline_ != nullptr) && (this->is_paused_)) {
+          // A stop during the delay between items leaves only the pipeline paused, waiting on the pending unpause
+          if ((this->media_pipeline_ != nullptr) && (this->is_paused_ || this->unpause_media_pending_)) {
             this->media_pipeline_->set_pause_state(false);
           }
           this->is_paused_ = false;
