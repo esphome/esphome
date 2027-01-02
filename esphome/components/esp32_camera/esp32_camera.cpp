@@ -22,6 +22,11 @@ static constexpr uint32_t FRAME_LOG_INTERVAL_MS = 60000;
 #endif
 static constexpr uint8_t JPEG_QUALITY_MIN = 6;
 static constexpr uint8_t JPEG_QUALITY_MAX = 63;
+// Closest set_agc_gain() value to the GC0308's reset global gain of 0x14
+static constexpr int GC0308_DEFAULT_AGC_GAIN = 10;
+// Gain ceiling register pair of the OV3640, OV3660 and OV5640
+static constexpr int OV_GAIN_CEILING_REG = 0x3A18;
+static constexpr int OV_GAIN_CEILING_MAX = 0x3FF;
 #ifdef USE_ESP32_CAMERA_CAPTURE
 // Below the 5 s snapshot timeout of esp32_camera_web_server, at least 1 s after the longest capture_delay
 static constexpr uint32_t CAPTURE_TIMEOUT_MS = 4000;
@@ -54,6 +59,17 @@ static constexpr SensorOptionSetter SENSOR_OPTION_SETTERS[ESP32_SENSOR_OPTION_CO
     {&sensor_t::set_wpc, "wpc"},         {&sensor_t::set_dcw, "dcw"},           {&sensor_t::set_raw_gma, "raw_gamma"},
 };
 #endif
+
+static void set_gain_ceiling(sensor_t *s, ESP32AgcGainCeiling ceiling) {
+  const uint16_t pid = s->id.PID;
+  if (pid == OV3640_PID || pid == OV3660_PID || pid == OV5640_PID) {
+    // A 10 bit gain in 1/16 steps (2X is 32), which does not fit set_gainceiling()'s gainceiling_t
+    // It tops out at 1023, just under 64X, so 64X and 128X both give that
+    s->set_reg(s, OV_GAIN_CEILING_REG, OV_GAIN_CEILING_MAX, std::min(32 << ceiling, OV_GAIN_CEILING_MAX));
+    return;
+  }
+  s->set_gainceiling(s, static_cast<gainceiling_t>(ceiling));
+}
 
 static const char *pixel_format_to_str(pixformat_t format) {
   switch (format) {
@@ -177,9 +193,14 @@ void ESP32Camera::dump_config() {
                 "  Auto Exposure Level: %d\n"
                 "  Auto Exposure Value: %u\n"
                 "  AGC: %u\n"
-                "  AGC Gain: %u\n"
-                "  Gain Ceiling: %u",
-                st.aec, st.aec2, st.ae_level, st.aec_value, st.agc, st.agc_gain, st.gainceiling);
+                "  AGC Gain: %u",
+                st.aec, st.aec2, st.ae_level, st.aec_value, st.agc, st.agc_gain);
+  // The driver's status holds only 8 of the ceiling's bits, so report the configured one
+  if (this->agc_gain_ceiling_.has_value()) {
+    ESP_LOGCONFIG(TAG, "  Gain Ceiling: %uX", 2U << *this->agc_gain_ceiling_);
+  } else {
+    ESP_LOGCONFIG(TAG, "  Gain Ceiling: sensor default");
+  }
 #ifdef USE_ESP32_CAMERA_SENSOR_OPTIONS
   // Only the configured ones: the driver's status does not track settings the sensor runs automatically
   for (uint8_t i = 0; i < ESP32_SENSOR_OPTION_COUNT; i++) {
@@ -489,8 +510,18 @@ void ESP32Camera::update_camera_parameters() {
   s->set_aec_value(s, this->aec_value_);  // 0 to 1200
   /* update gains */
   s->set_gain_ctrl(s, (bool) this->agc_mode_);
-  s->set_agc_gain(s, (int) this->agc_value_);  // 0 to 30
-  s->set_gainceiling(s, (gainceiling_t) this->agc_gain_ceiling_);
+  // Only in manual mode: the GC0308's global gain also applies with AGC on, and 0 gives black frames
+  if (this->agc_mode_ == ESP32_GC_MODE_MANU) {
+    s->set_agc_gain(s, (int) this->agc_value_);  // 0 to 30
+    this->manual_gain_applied_ = true;
+  } else if (this->manual_gain_applied_ && s->id.PID == GC0308_PID) {
+    // A failed write is tried again on the next update
+    if (s->set_agc_gain(s, GC0308_DEFAULT_AGC_GAIN) == 0)
+      this->manual_gain_applied_ = false;
+  }
+  // Without a configured ceiling the sensor keeps its own, which is far above 2X on some
+  if (this->agc_gain_ceiling_.has_value())
+    set_gain_ceiling(s, *this->agc_gain_ceiling_);
   /* update white balance mode */
   s->set_wb_mode(s, (int) this->wb_mode_);  // 0 to 4
 #ifdef USE_ESP32_CAMERA_SENSOR_OPTIONS
