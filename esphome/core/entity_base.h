@@ -253,12 +253,12 @@ class EntityBase {
     this->flags_.internal = this->field_<ENTITY_FIELD_INTERNAL_SHIFT, 1>();
   }
 
-  /// Entity setup for names that are only known on the device: keeps the properties in a RAM record, which later
-  /// calls reuse. name must stay valid. Bit layout of entity_fields: the ENTITY_FIELD_*_SHIFT constants above.
+  /// Only for generated code, not an API: may change or go away at any time. Used when the name or device is not known
+  /// at build time; keeps the properties in RAM. Bit layout of entity_fields: the ENTITY_FIELD_*_SHIFT constants above.
   void configure_entity_(const char *name, uint32_t entity_key, uint32_t entity_fields);
 
 #ifdef USE_DEVICES
-  /// Call after set_entity_info_(), which replaces the device, and before configure_entity_(), which may use its name.
+  /// Only for generated code, not an API. Comes before configure_entity_(), which may use the name of the device.
   void set_device_(Device *device) { this->ram_info_()->device = device; }
 #endif
 
