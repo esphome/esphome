@@ -12,10 +12,18 @@
 #include <cstdint>
 #include <cstring>
 #include <initializer_list>
+#include <utility>
 
 #include "tuya_uart.h"
 
 namespace esphome::tuya {
+
+static constexpr uint8_t LP_CMD_PRODUCT = 0x01;   // Product info
+static constexpr uint8_t LP_CMD_NETWORK = 0x02;   // Network state; version 3: working mode
+static constexpr uint8_t LP_CMD_V3_WRITE = 0x06;  // Version 0: the MCU's local time query, which waits for nothing
+static constexpr uint8_t LP_CMD_V3_REPORT = 0x07;
+static constexpr uint8_t LP_CMD_V3_QUERY = 0x08;
+static constexpr uint8_t LP_CMD_WRITE = 0x09;  // Version 0
 
 /// Whether the MCU's state is known and it takes a write; its report series has no end marker, so it ends when quiet.
 class TuyaLowPowerSession {
@@ -32,8 +40,7 @@ class TuyaLowPowerSession {
   bool ready() const { return this->product_ && this->synced_ && !this->fault_ && !this->busy(); }
   bool quiet(uint32_t now) const { return now - this->last_report_ms_ >= QUIET_MS; }
 
-  /// The MCU or the network changed: the known state is no longer current.
-  void reset_status() {
+  void reset_status() {  // The MCU or the network changed: the known state is no longer current
     this->synced_ = false;
     this->status_pending_ = false;
     this->write_pending_ = false;
@@ -47,8 +54,7 @@ class TuyaLowPowerSession {
     this->started_ms_ = now;
   }
 
-  /// A write (CMD09) was sent. It ends after the MCU's ACK and the reports that follow it.
-  void begin_write(uint32_t now) {
+  void begin_write(uint32_t now) {  // A CMD09 was sent; it ends after the MCU's ACK and the reports that follow
     this->write_pending_ = true;
     this->acked_ = false;
     this->started_ms_ = now;
@@ -66,8 +72,7 @@ class TuyaLowPowerSession {
     this->last_report_ms_ = now;
   }
 
-  /// Ends a status series or write after QUIET_MS without reports, or with a fault after REPORT_TIMEOUT_MS.
-  Event update(uint32_t now) {
+  Event update(uint32_t now) {  // Ends when quiet; initial synchronization and writes fault on timeout
     if (this->status_pending_) {
       if (this->reported_ && now - this->last_report_ms_ >= QUIET_MS) {
         this->status_pending_ = false;
@@ -93,8 +98,7 @@ class TuyaLowPowerSession {
     return Event::EVENT_NONE;
   }
 
-  /// No answer to a command: the state is unknown until the next full status.
-  void command_timeout() {
+  void command_timeout() {  // No answer to a command: the state is unknown until the next full status
     this->reset_status();
     this->fault_ = true;
   }
@@ -115,10 +119,9 @@ class TuyaLowPowerSession {
 class TuyaLowPowerWireTransaction {
  public:
   static constexpr uint32_t ACK_TIMEOUT_MS = TuyaLowPowerSession::ACK_TIMEOUT_MS;
-  enum : uint8_t { PRODUCT = 0x01, NETWORK = 0x02, V3_WRITE = 0x06, V3_REPORT = 0x07, V3_QUERY = 0x08, WRITE = 0x09 };
-
   static bool waits(uint8_t command) {
-    return command == PRODUCT || command == NETWORK || command == V3_WRITE || command == V3_QUERY || command == WRITE;
+    return command == LP_CMD_PRODUCT || command == LP_CMD_NETWORK || command == LP_CMD_V3_WRITE ||
+           command == LP_CMD_V3_QUERY || command == LP_CMD_WRITE;
   }
 
   bool begin(uint8_t command, uint32_t now, uint8_t datapoint = 0) {
@@ -135,13 +138,13 @@ class TuyaLowPowerWireTransaction {
   bool accepts(uint8_t command, const uint8_t *data, size_t len, bool v3) const {
     if (!this->active_)
       return false;
-    if (this->command_ == V3_WRITE || this->command_ == V3_QUERY) {
-      return command == V3_REPORT && len >= 4 &&
-             (this->command_ == V3_QUERY || report_has_datapoint(data, len, this->datapoint_));
+    if (this->command_ == LP_CMD_V3_WRITE || this->command_ == LP_CMD_V3_QUERY) {
+      return command == LP_CMD_V3_REPORT && len >= 4 &&
+             (this->command_ == LP_CMD_V3_QUERY || report_has_datapoint(data, len, this->datapoint_));
     }
-    if (command == NETWORK)
-      return this->command_ == NETWORK && (len == 0 || (v3 && len == 2));
-    return command == this->command_ && (command == PRODUCT) == (len != 0);
+    if (command == LP_CMD_NETWORK)
+      return this->command_ == LP_CMD_NETWORK && (len == 0 || (v3 && len == 2));
+    return command == this->command_ && (command == LP_CMD_PRODUCT) == (len != 0);
   }
 
   bool complete(uint8_t command, const uint8_t *data, size_t len, bool v3) {
@@ -162,7 +165,7 @@ class TuyaLowPowerWireTransaction {
 
   /// A version-3 write or query without its CMD07 report: a late report carries its own values, so no quarantine.
   bool abandon_report(uint32_t now) {
-    if (!this->overdue(now) || (this->command_ != V3_WRITE && this->command_ != V3_QUERY))
+    if (!this->overdue(now) || (this->command_ != LP_CMD_V3_WRITE && this->command_ != LP_CMD_V3_QUERY))
       return false;
     this->active_ = false;
     return true;
@@ -173,16 +176,14 @@ class TuyaLowPowerWireTransaction {
     this->faulted_ = true;
   }
 
-  /// The MCU answered a product query again.
-  void recovered() {
+  void recovered() {  // The MCU answered a product query again
     if (!this->active_)
       this->faulted_ = false;
   }
   bool active() const { return this->active_; }
   bool faulted() const { return this->faulted_; }
   bool idle() const { return !this->active_ && !this->faulted_; }
-  /// The waiting command, valid while active().
-  uint8_t command() const { return this->command_; }
+  uint8_t command() const { return this->command_; }  // The waiting command, valid while active()
 
  protected:
   uint32_t started_ms_{0};
@@ -279,7 +280,7 @@ struct TuyaLowPowerProductInfo {  // The product info (CMD01) fields low_power n
   }
 };
 
-constexpr auto LP_WRITE_CMD = static_cast<TuyaCommandType>(0x09);  // A queued write; a version-3 MCU gets CMD06
+constexpr auto LP_WRITE_CMD = static_cast<TuyaCommandType>(LP_CMD_WRITE);  // Queued; version 3 sends CMD06
 
 /// Tuya MCU controller for battery devices whose MCU wakes the module, reports and asks it to sleep (frame version 0/3)
 class TuyaLowPowerUART final : public TuyaUARTTransport {

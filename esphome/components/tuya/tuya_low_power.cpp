@@ -36,7 +36,7 @@ static constexpr uint8_t LP_V3_BUSY_NETWORK = 0x02;
 static constexpr uint32_t LP_NETWORK_STATUS_INTERVAL_ID = 0;
 
 static bool is_low_power_write(const TuyaCommand &command) { return command.cmd == LP_WRITE_CMD; }
-static constexpr auto LP_NETWORK_CMD = static_cast<TuyaCommandType>(0x02);  // Queued, so it does not cross a write
+static constexpr auto LP_NETWORK_CMD = static_cast<TuyaCommandType>(LP_CMD_NETWORK);  // Queued: not across a write
 
 // A datapoint list the decoder takes whole; a boolean is 0 or 1.
 static bool valid_datapoints(const uint8_t *data, size_t len) {
@@ -112,25 +112,24 @@ void TuyaLowPowerUART::poll_low_power_v3_status_() {
     return;
   this->lp_v3_last_poll_ms_ = now;
   ESP_LOGV(LP_TAG, "Polling MCU status with CMD08");
-  this->send_empty_command_(static_cast<TuyaCommandType>(0x08));  // Queued, so a sleeping MCU is woken first
+  this->send_empty_command_(static_cast<TuyaCommandType>(LP_CMD_V3_QUERY));  // Queued, so a sleeping MCU is woken first
 }
 
 void TuyaLowPowerUART::handle_command(uint8_t command, uint8_t version, const uint8_t *buffer, size_t len) {
-  // Only a valid frame shows that the MCU is awake; noise on the line of a sleeping MCU does not
-  this->lp_mcu_heard_ms_ = millis();
+  this->lp_mcu_heard_ms_ = millis();  // Only a valid frame shows that the MCU is awake, not noise on its line
   // A malformed report confirms nothing and leaves an overdue write to its fallback status query
-  if (command == 0x07 && !valid_datapoints(buffer, len)) {
+  if (command == LP_CMD_V3_REPORT && !valid_datapoints(buffer, len)) {
     ESP_LOGW(LP_TAG, "Rejecting malformed CMD07 report");
     return;
   }
   const uint32_t now = App.get_loop_component_start_time();
   // CMD07 confirms a version-3 write (CMD06), but not as the late answer to a poll given up on: older values
-  const bool stale = command == 0x07 && this->lp_v3_late_reply_ && this->lp_wire_.active() &&
-                     this->lp_wire_.command() == 0x06 && now - this->lp_v3_last_poll_ms_ < LP_V3_LATE_REPLY_MS;
+  const bool stale = command == LP_CMD_V3_REPORT && this->lp_v3_late_reply_ && this->lp_wire_.active() &&
+                     this->lp_wire_.command() == LP_CMD_V3_WRITE &&
+                     now - this->lp_v3_last_poll_ms_ < LP_V3_LATE_REPLY_MS;
   // A late answer to an expired command must not complete a newer one.
   if (!stale && this->lp_wire_.overdue(now) && this->lp_wire_.accepts(command, buffer, len, this->lp_v3_)) {
-    // A late CMD07 confirms nothing, but its values are still taken
-    if (!this->lp_wire_.abandon_report(now)) {
+    if (!this->lp_wire_.abandon_report(now)) {  // A late CMD07 confirms nothing, but its values are still taken
       ESP_LOGW(LP_TAG, "Discarding overdue MCU ACK CMD 0x%02X; recovery required", command);
       return;
     }
@@ -140,7 +139,7 @@ void TuyaLowPowerUART::handle_command(uint8_t command, uint8_t version, const ui
   const bool answered = !stale && this->lp_wire_.complete(command, buffer, len, this->lp_v3_);
   if (answered)
     this->expected_response_.reset();
-  if (command == 0x02 && !answered)  // A CMD02 nobody asked for must not advance the version-3 working-mode handshake
+  if (command == LP_CMD_NETWORK && !answered)  // An unasked CMD02 must not advance the version-3 handshake
     return;
   // The write is settled by the full status after its timeout; writes wait for it, and later frames may be old too
   if (stale)
@@ -148,8 +147,8 @@ void TuyaLowPowerUART::handle_command(uint8_t command, uint8_t version, const ui
   this->handle_low_power_command_(command, version, buffer, len);
   this->lp_v3_late_reply_ |= stale;
   // During a recovery a frame shows that the MCU is awake: ask for the product info now, not at the next retry.
-  if (command != 0x01 && this->lp_product_retry_active_ && !this->lp_wire_.active() && !this->lp_session_.busy() &&
-      this->lp_probe_pending_ == ProductProbe::PRODUCT_PROBE_NONE &&
+  if (command != LP_CMD_PRODUCT && this->lp_product_retry_active_ && !this->lp_wire_.active() &&
+      !this->lp_session_.busy() && this->lp_probe_pending_ == ProductProbe::PRODUCT_PROBE_NONE &&
       static_cast<int32_t>(now - this->lp_product_probe_ms_) >= static_cast<int32_t>(LP_PRODUCT_RETRY_MS)) {
     this->lp_product_probe_ms_ = now;
     this->lp_product_retry_at_ = now + LP_PRODUCT_RETRY_MS;
@@ -172,11 +171,12 @@ void TuyaLowPowerUART::send_low_power_raw_command_(const TuyaCommand &command) {
     this->expected_response_ = command.cmd;
   }
   // CMD02 0x04 asks a version-0 MCU for its full status, CMD08 a version-3 MCU; writes wait until it is over
-  if ((cmd == 0x02 && command.payload.size() == 1 && command.payload[0] == 0x04 && !this->lp_v3_) || cmd == 0x08)
-    this->lp_session_.begin_full_status(now, cmd == 0x08);
-  if ((cmd == 0x06 || cmd == 0x08) && this->lp_v3_)
+  if ((cmd == LP_CMD_NETWORK && command.payload.size() == 1 && command.payload[0] == 0x04 && !this->lp_v3_) ||
+      cmd == LP_CMD_V3_QUERY)
+    this->lp_session_.begin_full_status(now, cmd == LP_CMD_V3_QUERY);
+  if ((cmd == LP_CMD_V3_WRITE || cmd == LP_CMD_V3_QUERY) && this->lp_v3_)
     this->lp_v3_last_query_ms_ = now;  // The CMD07 it causes is a reply, not a report of its own.
-  if (cmd == 0x09)
+  if (cmd == LP_CMD_WRITE)
     this->lp_session_.begin_write(now);
   ESP_LOGV(LP_TAG, "Sending MCU CMD=0x%02X len=%u", cmd, static_cast<unsigned>(command.payload.size()));
   this->send_low_power_direct_(cmd, command.payload.data(), command.payload.size());
@@ -226,7 +226,8 @@ void TuyaLowPowerUART::poll_low_power_product_probe_() {
 }
 
 void TuyaLowPowerUART::send_product_query_now_(bool direct_probe) {
-  direct_probe ? this->send_low_power_direct_(0x01, {}) : this->send_empty_command_(TuyaCommandType::PRODUCT_QUERY);
+  direct_probe ? this->send_low_power_direct_(LP_CMD_PRODUCT, {})
+               : this->send_empty_command_(TuyaCommandType::PRODUCT_QUERY);
 }
 
 void TuyaLowPowerUART::begin_low_power_product_retry_(uint32_t now) {
@@ -268,17 +269,16 @@ void TuyaLowPowerUART::process_command_queue() {
   // After the pulse check, which may stamp its end; the command timestamp of send_frame_() comes from millis() too.
   const uint32_t wire_now = millis();
   // A version-0 MCU reports some time after its ACK, so ACK and report have separate timeouts.
-  const bool product_query = this->lp_wire_.active() && this->lp_wire_.command() == 0x01;
-  const bool unreported_write = this->lp_wire_.active() && this->lp_wire_.command() == 0x06;
+  const bool product_query = this->lp_wire_.active() && this->lp_wire_.command() == LP_CMD_PRODUCT;
+  const bool unreported_write = this->lp_wire_.active() && this->lp_wire_.command() == LP_CMD_V3_WRITE;
   if (this->lp_wire_.abandon_report(now)) {
     // No quarantine: MCU firmware 1.0.9 applies some writes without a CMD07 report. Ask for the state instead.
     this->lp_v3_late_reply_ = true;
     this->expected_response_.reset();
     // After an MCU restart the working-mode handshake asks for the status itself, and must go out first
     if (unreported_write && this->lp_v3_mode_acked_) {
-      // The full status that follows decides again what is known; until then writes wait
-      this->lp_session_.reset_status();
-      this->command_queue_.insert(this->command_queue_.begin(), TuyaCommand{.cmd = TuyaCommandType(0x08)});
+      this->lp_session_.reset_status();  // The full status that follows decides; until then writes wait
+      this->command_queue_.insert(this->command_queue_.begin(), TuyaCommand{.cmd = TuyaCommandType(LP_CMD_V3_QUERY)});
     }
   } else if (this->lp_wire_.expire(now)) {
     this->expected_response_.reset();
@@ -320,7 +320,7 @@ void TuyaLowPowerUART::process_command_queue() {
     this->lp_unreported_writes_.set(command.payload[0]);
     this->lp_write_sent_ms_ = now;
     if (this->lp_v3_)
-      command.cmd = static_cast<TuyaCommandType>(0x06);
+      command.cmd = static_cast<TuyaCommandType>(LP_CMD_V3_WRITE);
   }
   this->send_low_power_raw_command_(command);
 }
@@ -459,7 +459,7 @@ void TuyaLowPowerUART::handle_low_power_command_(uint8_t command, uint8_t versio
           this->send_empty_command_(static_cast<TuyaCommandType>(0x13));
       }
       return;
-    case 0x01: {  // Product info
+    case LP_CMD_PRODUCT: {
       TuyaLowPowerProductInfo incoming{};
       ESP_LOGD(LP_TAG, "MCU product info: %.*s", static_cast<int>(len > 200 ? 200 : len),
                reinterpret_cast<const char *>(data));
@@ -485,13 +485,11 @@ void TuyaLowPowerUART::handle_low_power_command_(uint8_t command, uint8_t versio
       }
       this->lp_product_retry_active_ = false;
       if (had_product) {
-        // A repeated product info does not prove that the known state is still current.
-        this->lp_session_.reset_status();
+        this->lp_session_.reset_status();  // A repeated product info does not prove the known state current
         this->lp_network_status_ = 0xFF;
       }
       this->lp_session_.product_received();
-      // A valid product info ends the quarantine after an ACK timeout; the full status is still needed.
-      if (this->lp_wire_.faulted())
+      if (this->lp_wire_.faulted())  // Ends the quarantine after an ACK timeout; the full status is still needed
         this->lp_wire_.recovered();
       if (this->init_state_ != TuyaInitState::INIT_DONE)
         this->init_state_ = TuyaInitState::INIT_DATAPOINT;
@@ -499,7 +497,7 @@ void TuyaLowPowerUART::handle_low_power_command_(uint8_t command, uint8_t versio
       this->send_low_power_network_();
       return;
     }
-    case 0x02:  // Network state ACK; for a version-3 MCU the working-mode answer.
+    case LP_CMD_NETWORK:  // The network state ACK, or for version 3 the working-mode answer
       if (this->lp_v3_) {
         // Like the original module firmware, report the network state (CMD03) and ask for the status (CMD08).
         this->lp_v3_mode_acked_ = true;
@@ -508,7 +506,7 @@ void TuyaLowPowerUART::handle_low_power_command_(uint8_t command, uint8_t versio
         ESP_LOGD(LP_TAG, "Querying MCU status with CMD08");
         this->lp_v3_last_poll_ms_ = this->lp_v3_last_query_ms_ = App.get_loop_component_start_time();
         this->lp_session_.begin_full_status(this->lp_v3_last_poll_ms_);
-        this->send_low_power_direct_(0x08, {});
+        this->send_low_power_direct_(LP_CMD_V3_QUERY, {});
       }
       return;
     case 0x03:  // Network state ACK of a version-3 MCU
@@ -517,7 +515,7 @@ void TuyaLowPowerUART::handle_low_power_command_(uint8_t command, uint8_t versio
       if (this->lp_v3_ && len == 0)
         this->send_low_power_direct_(0x25, {});
       return;
-    case 0x07: {  // Status report of a version-3 MCU
+    case LP_CMD_V3_REPORT: {
       if (!this->lp_v3_)
         return;
       const uint32_t now = App.get_loop_component_start_time();
@@ -558,7 +556,7 @@ void TuyaLowPowerUART::handle_low_power_command_(uint8_t command, uint8_t versio
       if (len == 0 && (command == 0x06 || this->lp_v3_))
         this->send_low_power_time_(command);
       return;
-    case 0x09:  // Write ACK; the new value is only confirmed by the following report.
+    case LP_CMD_WRITE:  // The ACK; only the report after it confirms the new value
       if (len == 0)
         this->lp_session_.write_ack(App.get_loop_component_start_time());
       return;
