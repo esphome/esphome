@@ -214,10 +214,15 @@ uint8_t CMT2300A::read_packet_(uint8_t *packet) {
   if (length == 0) {
     this->read_fifo_(&length, 1);
   }
-  if (length > CMT2300A_MAX_PACKET_SIZE) {
+  if (length == 0 || length > CMT2300A_MAX_PACKET_SIZE) {
     return 0;
   }
-  this->read_fifo_(packet, length);
+  this->read_fifo_(packet, length - 1);
+  // CRC_OK can be from an earlier packet while only a part of this one is here
+  if (!this->has_fifo_data_()) {
+    return 0;
+  }
+  this->read_fifo_(&packet[length - 1], 1);
   return length;
 }
 

@@ -220,6 +220,18 @@ TEST_P(CMT2300ACrcFlag, IsOnlyNeededWithACrc) {
 
 INSTANTIATE_TEST_SUITE_P(Crc, CMT2300ACrcFlag, ::testing::Values(CrcFlag{true, {}}, CrcFlag{false, {{7}}}));
 
+// The wrong CRC empties the FIFO but leaves CRC_OK set, and the next packet is still arriving
+TEST_F(CMT2300ASetup, PartOfAPacketAfterAWrongCrcIsDropped) {
+  this->hw.radio.set_crc_enable(true);
+  this->hw.radio.call();
+  this->hw.packet_arrives({1, 7});
+  this->hw.packet_arrives({}, false);
+  this->hw.fifo = {3, 9, 8};
+  this->hw.radio.loop();
+  EXPECT_TRUE(this->recorder.packets.empty());
+  EXPECT_EQ(this->hw.mode, MODE_RX);
+}
+
 TEST_F(CMT2300ATest, OnlyTheFirstOfTwoWaitingPacketsIsRead) {
   this->hw.packet_arrives({1, 7});
   this->hw.receive({1, 8});
