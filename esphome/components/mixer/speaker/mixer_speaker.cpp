@@ -349,7 +349,8 @@ void SourceSpeaker::enter_stopping_state_() {
 
 bool MixerSpeaker::has_other_source_playing(const SourceSpeaker *source) const {
   for (const SourceSpeaker *other : this->source_speakers_) {
-    if (other != source && other->is_running() && other->has_unplayed_audio())
+    // Only audio already mixed into the output is lost by stopping it; a source's own ring buffer survives
+    if (other != source && other->is_running() && other->pending_playback_frames_.load(std::memory_order_acquire) > 0)
       return true;
   }
   return false;
