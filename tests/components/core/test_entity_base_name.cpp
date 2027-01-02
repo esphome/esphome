@@ -16,6 +16,7 @@ static_assert(std::is_same_v<decltype(std::declval<const EntityBase &>().get_nam
 
 class TestEntity : public EntityBase {
  public:
+  using EntityBase::configure_entity_;
   using EntityBase::set_entity_info_;
   // The name is the first member of the record
   const void *info() const { return &this->get_name_progmem(); }
@@ -25,6 +26,11 @@ class TestEntity : public EntityBase {
 #pragma GCC diagnostic ignored "-Wdeprecated-declarations"
     return this->name_.c_str();
 #pragma GCC diagnostic pop
+  }
+  void set_key(uint32_t key) {
+    const uint32_t fields = this->field_<0, 0xFFFFFFFF>() & ~(1UL << ENTITY_FIELD_INTERNAL_SHIFT);
+    this->configure_entity_(this->get_name_progmem().progmem_ptr(), key,
+                            fields | uint32_t{this->is_internal()} << ENTITY_FIELD_INTERNAL_SHIFT);
   }
   uint32_t legacy_hash() const {
 #pragma GCC diagnostic push
@@ -81,6 +87,50 @@ TEST(EntityInfo, DeprecatedNameMember) {
   EXPECT_STREQ(entity.deprecated_name(), "");
   entity.set_entity_info_(&INFO);
   EXPECT_EQ(entity.deprecated_name(), INFO.name.progmem_ptr());
+}
+
+// configure_entity_() is codegen only; the external calls below are kept working as a courtesy
+
+TEST(EntityInfo, RenamingReusesTheRamRecord) {
+  static constexpr EntityInfo INFO{{"Name", 4}, 0x1234, 0};
+  TestEntity entity;
+  entity.set_entity_info_(&INFO);
+  entity.configure_entity_("First", 0, 1UL << ENTITY_FIELD_INTERNAL_SHIFT);
+  const void *ram = entity.info();
+  EXPECT_NE(ram, &INFO);
+  EXPECT_TRUE(entity.is_internal());
+  entity.configure_entity_("Second", 7, 0);
+  EXPECT_EQ(entity.info(), ram);
+  EXPECT_TRUE(entity.name_equals(StringRef("Second")));
+  EXPECT_EQ(entity.get_entity_key(), 7u);
+  EXPECT_FALSE(entity.is_internal());
+}
+
+TEST(EntityInfo, ChangingOnlyTheKeyKeepsTheRest) {
+  static constexpr uint32_t FIELDS = 1UL << ENTITY_FIELD_DISABLED_BY_DEFAULT_SHIFT |
+                                     ENTITY_CATEGORY_DIAGNOSTIC << ENTITY_FIELD_ENTITY_CATEGORY_SHIFT |
+                                     1UL << ENTITY_FIELD_FALLBACK_NAME_SHIFT;
+  static constexpr EntityInfo INFO{{"Name", 4}, 0x1234, FIELDS};
+  TestEntity entity;
+  entity.set_entity_info_(&INFO);
+  entity.set_internal(true);
+  entity.set_key(0x5678);
+  EXPECT_EQ(entity.get_entity_key(), 0x5678u);
+  EXPECT_TRUE(entity.name_equals(StringRef("Name")));
+  EXPECT_FALSE(entity.has_own_name());
+  EXPECT_TRUE(entity.is_internal());
+  EXPECT_TRUE(entity.is_disabled_by_default());
+  EXPECT_EQ(entity.get_entity_category(), ENTITY_CATEGORY_DIAGNOSTIC);
+}
+
+// The constant record must not be written to
+TEST(EntityInfo, RenamingAfterAConstantRecordCopiesIt) {
+  static constexpr EntityInfo INFO{{"Name", 4}, 0x1234, 0};
+  TestEntity entity;
+  entity.configure_entity_("First", 0, 0);
+  entity.set_entity_info_(&INFO);
+  entity.configure_entity_("Second", 7, 0);
+  EXPECT_NE(entity.info(), &INFO);
 }
 
 // get_object_id_hash() keeps its legacy value, rebuilt from the name, whatever the key is
