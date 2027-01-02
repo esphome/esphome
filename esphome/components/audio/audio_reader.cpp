@@ -130,8 +130,13 @@ esp_err_t AudioReader::start(const std::string &uri, AudioFileType &file_type) {
   client_config.keep_alive_enable = true;
   client_config.timeout_ms = CONNECTION_TIMEOUT_MS;  // Shouldn't trigger watchdog resets if caller runs in a task
 
+#ifdef USE_SPEAKER_MEDIA_PLAYER_CA_CERTIFICATE
+  if (this->ca_certificate_ != nullptr) {
+    client_config.cert_pem = this->ca_certificate_;
+  }
+#endif
 #if CONFIG_MBEDTLS_CERTIFICATE_BUNDLE
-  if (uri.find("https:") != std::string::npos) {
+  if (client_config.cert_pem == nullptr && uri.find("https:") != std::string::npos) {
     client_config.crt_bundle_attach = esp_crt_bundle_attach;
   }
 #endif

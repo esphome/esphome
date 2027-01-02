@@ -100,6 +100,15 @@ void SpeakerMediaPlayer::setup() {
     }
   }
 
+#ifdef USE_SPEAKER_MEDIA_PLAYER_CA_CERTIFICATE
+  if (this->announcement_pipeline_ != nullptr) {
+    this->announcement_pipeline_->set_ca_certificate(this->ca_certificate_);
+  }
+  if (this->media_pipeline_ != nullptr) {
+    this->media_pipeline_->set_ca_certificate(this->ca_certificate_);
+  }
+#endif
+
   ESP_LOGI(TAG, "Set up speaker media player");
 }
 

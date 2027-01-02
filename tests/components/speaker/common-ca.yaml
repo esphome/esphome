@@ -1,0 +1,7 @@
+<<: !include common.yaml
+
+wifi:
+  ap:
+
+psram:
+  mode: quad

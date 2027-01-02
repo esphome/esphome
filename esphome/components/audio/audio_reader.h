@@ -53,6 +53,12 @@ class AudioReader {
   /// @return AudioReaderState
   AudioReaderState read();
 
+#ifdef USE_SPEAKER_MEDIA_PLAYER_CA_CERTIFICATE
+  /// PEM-encoded CA certificate(s) used as the sole trust anchor for HTTPS playback URLs,
+  /// replacing the built-in certificate bundle.
+  void set_ca_certificate(const char *ca_certificate) { this->ca_certificate_ = ca_certificate; }
+#endif
+
  protected:
   /// @brief Monitors the http client events to attempt determining the file type from the Content-Type header
   static esp_err_t http_event_handler(esp_http_client_event_t *evt);
@@ -72,6 +78,9 @@ class AudioReader {
   const AudioFile *current_audio_file_{nullptr};
   AudioFileType audio_file_type_{AudioFileType::NONE};
   const uint8_t *file_current_{nullptr};
+#ifdef USE_SPEAKER_MEDIA_PLAYER_CA_CERTIFICATE
+  const char *ca_certificate_{nullptr};
+#endif
 };
 }  // namespace esphome::audio
 
