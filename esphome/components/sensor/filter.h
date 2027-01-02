@@ -88,19 +88,31 @@ class MinMaxFilter : public SlidingWindowFilter {
   }
 };
 
-/** Base class for filters that need a sorted window (Median, Quantile).
+/** Base class for filters that need the window in order of value (Median, Quantile).
  *
- * Extends SlidingWindowFilter to provide a helper that filters out NaN values.
- * Derived classes use std::nth_element for efficient partial sorting.
+ * Finds single values in place, so nothing is copied or sorted. NaN values are left out.
  */
 class SortedWindowFilter : public SlidingWindowFilter {
  public:
   using SlidingWindowFilter::SlidingWindowFilter;
 
  protected:
-  /// Helper to get non-NaN values from the window (not sorted - caller will use nth_element)
-  /// Returns empty FixedVector if all values are NaN
-  FixedVector<float> get_window_values_();
+  /// Number of values in the window that are not NaN
+  size_t count_values_() const;
+  /// The value with n smaller or equal ones before it; n must be below count_values_()
+  float nth_smallest_(size_t n) const;
+
+  /// Position of value among all floats in ascending order, starting at -INFINITY; every NaN comes after INFINITY
+  static uint32_t float_rank(float value) {
+    return order_bits(bit_cast<uint32_t>(value)) - order_bits(bit_cast<uint32_t>(-INFINITY));
+  }
+  static float float_from_rank(uint32_t rank) {
+    return bit_cast<float>(order_bits(rank + order_bits(bit_cast<uint32_t>(-INFINITY))));
+  }
+
+ private:
+  /// Negative floats grow downwards as integers, so flip them; applying it twice gives the input back
+  static uint32_t order_bits(uint32_t bits) { return (bits >> 31) ? bits ^ 0x7FFFFFFF : bits; }
 };
 
 /** Simple quantile filter.
