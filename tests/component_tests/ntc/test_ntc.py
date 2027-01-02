@@ -38,8 +38,15 @@ def test_coefficients(
     assert _calibration(calibration) == pytest.approx({"a": a, "b": b, "c": c})
 
 
-@pytest.mark.parametrize("key", ["b_constant", "reference_resistance"])
-def test_zero_is_rejected(key: str) -> None:
+@pytest.mark.parametrize(
+    ("key", "value", "lowest"),
+    [
+        ("b_constant", 0, "0"),
+        ("reference_resistance", 0, "0"),
+        ("reference_temperature", "-273.15°C", "-273.15"),
+    ],
+)
+def test_zero_is_rejected(key: str, value: float | str, lowest: str) -> None:
     """These are divided by or go into a logarithm, so zero has no coefficients."""
-    with pytest.raises(cv.Invalid, match="higher than 0"):
-        _calibration({**B_CONSTANT, key: 0})
+    with pytest.raises(cv.Invalid, match=f"higher than {lowest}"):
+        _calibration({**B_CONSTANT, key: value})
