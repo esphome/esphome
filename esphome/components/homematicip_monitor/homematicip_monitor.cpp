@@ -63,6 +63,7 @@ void HomematicIPMonitor::forget_() {
   this->cancel_timeout(STOP_TIMEOUT_ID);
   this->cancel_timeout(REPLY_TIMEOUT_ID);
   this->is_started_ = false;
+  this->has_told_of_format_ = false;
   this->other_device_ = 0;
   this->label_ = {};  // Overwrites the keys
   this->membership_ = {};
@@ -84,18 +85,20 @@ void HomematicIPMonitor::receive_(std::span<const uint8_t> packet) {
   const bool is_from_device = frame.source() == address;
   if (address == 0 || (!is_from_device && frame.destination() != address))
     return;
-  const LogString *verb = is_from_device ? LOG_STR("sent") : LOG_STR("is to get");
   if (!is_known_format) {
-    ESP_LOGI(TAG, "Device %s something in a format that is not supported", LOG_STR_ARG(verb));
+    if (!std::exchange(this->has_told_of_format_, true)) {
+      ESP_LOGW(TAG, "Device also uses a format that is not supported, so some messages are missing here");
+    }
     return;
   }
-  // Without an acknowledgement, the same frame is sent again
-  if (!frame.decrypt(this->membership_.network_key) ||
+  // Counter frames can come between a frame and its repetition, which is sent if there is no acknowledgement
+  if (!frame.decrypt(this->membership_.network_key) || frame.content() == Content::CONTENT_COUNTER ||
       std::exchange(this->last_counters_[is_from_device], frame.counter()) == frame.counter())
     return;
+  const LogString *verb = is_from_device ? LOG_STR("sent") : LOG_STR("is to get");
   if (frame.content() == Content::CONTENT_APPLICATION) {
     this->receive_message_(frame.payload(), verb);
-  } else if (frame.content() != Content::CONTENT_COUNTER && !homematicip::confirms_pairing(frame)) {
+  } else if (!homematicip::confirms_pairing(frame)) {
     // The rest could be a key or a serial number
     ESP_LOGI(TAG, "Device %s something of content type %u, which starts with %02x", LOG_STR_ARG(verb),
              static_cast<uint8_t>(frame.content()), frame.payload()[0]);

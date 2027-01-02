@@ -123,6 +123,7 @@ TEST_F(MonitorTest, ShowsWhatTheDeviceIsAndBothDirections) {
 TEST_F(MonitorTest, ShowsARepeatedFrameOnce) {
   this->pair_();
   EXPECT_THAT(this->log_of_frame_(from_device_(STATUS)), HasSubstr("Device sent"));
+  this->link_.hear(Frame::encrypted(DEVICE, ACCESS_POINT, Content::CONTENT_COUNTER, COMMAND, 1002, NETWORK_KEY));
   EXPECT_THAT(this->log_of_frame_(from_device_(STATUS)), IsEmpty());
   // Each side has its own counter
   EXPECT_THAT(this->log_of_frame_(to_device_(COMMAND, 1001)), HasSubstr("Device is to get"));
@@ -148,25 +149,53 @@ TEST_F(MonitorTest, IgnoresWhatIsNotAMessageOfTheDevice) {
 }
 
 // Otherwise, this looks as if nothing was received
-TEST_F(MonitorTest, TellsOfWhatItCannotShow) {
+TEST_F(MonitorTest, TellsOfOtherContent) {
   this->pair_();
-  const std::string log = this->log_of_frame_(Frame::encrypted(
-      ACCESS_POINT, DEVICE, Content::CONTENT_NETWORK_MANAGEMENT, Bytes{0x40, 0xAB, 0xCD}, 4999, NETWORK_KEY));
+  const Frame frame = Frame::encrypted(ACCESS_POINT, DEVICE, Content::CONTENT_NETWORK_MANAGEMENT,
+                                       Bytes{0x40, 0xAB, 0xCD}, 4999, NETWORK_KEY);
+  const std::string log = this->log_of_frame_(frame);
   EXPECT_THAT(log, HasSubstr("Device is to get something of content type 1, which starts with 40"));
   EXPECT_THAT(log, Not(HasSubstr("abcd")));  // Could be a key
+  EXPECT_THAT(this->log_of_frame_(frame), IsEmpty());
+}
 
-  // In parts, cyclic, with a longer integrity code, or over a router
-  for (const auto &[first, second] :
-       std::vector<std::pair<uint8_t, uint8_t>>{{0x50, 0}, {0x90, 0}, {0x20, 0}, {0x10, 8}}) {
-    SCOPED_TRACE(::testing::Message() << int{first} << " " << int{second});
-    const auto log_of = [&](uint8_t source, uint8_t destination) {
-      const Bytes frame{first, second, 0x8E, 0x12, 0x34, source, 0x12, 0x34, destination, 1, 2, 3, 4, 5};
-      return this->log_of_([&] { this->link_.hear(scrambled_(frame)); });
-    };
-    EXPECT_THAT(log_of(0x57, 0x56), HasSubstr("Device sent something in a format that is not supported"));
-    EXPECT_THAT(log_of(0x56, 0x57), HasSubstr("Device is to get something in a format that is not supported"));
-    EXPECT_THAT(log_of(0x56, 0x58), IsEmpty());
+struct Format {
+  uint8_t first;
+  uint8_t second;
+};
+
+class MonitorFormatTest : public MonitorTest, public ::testing::WithParamInterface<Format> {
+ protected:
+  std::string log_of_format_(uint8_t source, uint8_t destination) {
+    const Bytes frame{
+        GetParam().first, GetParam().second, 0x8E, 0x12, 0x34, source, 0x12, 0x34, destination, 1, 2, 3, 4, 5};
+    return this->log_of_([&] { this->link_.hear(scrambled_(frame)); });
   }
+};
+
+TEST_P(MonitorFormatTest, IsToldOfOnce) {
+  for (const bool is_from_device : {true, false}) {
+    this->pair_();
+    const uint8_t source = is_from_device ? 0x57 : 0x56;
+    const uint8_t destination = is_from_device ? 0x56 : 0x57;
+    EXPECT_THAT(this->log_of_format_(0x56, 0x58), IsEmpty());  // Another device
+    EXPECT_THAT(this->log_of_format_(source, destination), HasSubstr("a format that is not supported"));
+    EXPECT_THAT(this->log_of_format_(source, destination), IsEmpty());
+  }
+}
+
+// In parts, cyclic, with a longer integrity code, and over a router
+INSTANTIATE_TEST_SUITE_P(Formats, MonitorFormatTest,
+                         ::testing::Values(Format{0x50, 0}, Format{0x90, 0}, Format{0x20, 0}, Format{0x10, 8}));
+
+TEST_F(MonitorTest, IgnoresOtherFormatsUntilTheDeviceIsPaired) {
+  this->monitor_.start(QR_CODE);
+  this->link_.hear(request_());
+  EXPECT_THAT(this->log_of_([this] { this->link_.hear(Bytes{1, 2, 3}); }), IsEmpty());
+  // Would stop it in the usual format
+  const Bytes part{0x41, 0, 0x8E, 0x12, 0x34, 0x56, 0x1E, 0xD1, 0x65, 0x20, 1};
+  EXPECT_THAT(this->log_of_([&] { this->link_.hear(scrambled_(part)); }), IsEmpty());
+  EXPECT_THAT(this->log_of_frame_(plain_to_(UNPAIRED_ADDRESS, accept_(request_()))), HasSubstr("Device is paired"));
 }
 
 struct Configuration {
