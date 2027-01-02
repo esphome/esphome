@@ -16,6 +16,7 @@ from esphome.components.ble_device_base import (  # noqa: F401  # pylint: disabl
     BT_UUID128_FORMAT as bt_uuid128_format,
     bt_uuid,
 )
+from esphome.components.ble_hci_uart import DOMAIN as BLE_HCI_UART_DOMAIN
 from esphome.components.const import CONF_USE_PSRAM
 from esphome.components.esp32 import (
     ROM_SSCANF_VARIANTS,
@@ -601,6 +602,17 @@ BLE_42_API_USERS = (
 )
 
 
+def external_controller() -> bool:
+    """True when the Bluetooth controller is another chip, not the ESP32's own.
+
+    Its radio is not shared with wifi and its transmit power is its own.
+    """
+    return (
+        ESP32_HOSTED_DOMAIN in CORE.loaded_integrations
+        or BLE_HCI_UART_DOMAIN in CORE.loaded_integrations
+    )
+
+
 def validate_ble_feature_sets(config: ConfigType) -> None:
     """Reject BLE feature sets that break the connections or the build.
 
@@ -608,9 +620,7 @@ def validate_ble_feature_sets(config: ConfigType) -> None:
     after the first PHY update, which the controller refuses until a reboot. With 4.2 off,
     the scan, advertising and connect calls ESPHome makes are not built and linking fails.
     """
-    ble_42, ble_50 = ble_feature_sets(
-        local_controller=ESP32_HOSTED_DOMAIN not in fv.full_config.get()
-    )
+    ble_42, ble_50 = ble_feature_sets(local_controller=not external_controller())
     connection_users = CORE.data.get(DOMAIN, {}).get(KEY_USED_CONNECTION_SLOTS)
     if not ble_42:
         users = [name for name in BLE_42_API_USERS if name in CORE.loaded_integrations]
@@ -674,12 +684,13 @@ def final_validation(config: ConfigType) -> None:
         max_connections,
     )
 
-    # Check if hosted bluetooth is being used
-    if ESP32_HOSTED_DOMAIN in full_config:
+    # An external controller (esp32_hosted or ble_hci_uart): Bluedroid runs as a host only
+    if external_controller():
         add_idf_sdkconfig_option("CONFIG_BT_CLASSIC_ENABLED", False)
         add_idf_sdkconfig_option("CONFIG_BT_BLE_ENABLED", True)
         add_idf_sdkconfig_option("CONFIG_BT_BLUEDROID_ENABLED", True)
         add_idf_sdkconfig_option("CONFIG_BT_CONTROLLER_DISABLED", True)
+    if ESP32_HOSTED_DOMAIN in full_config:
         add_idf_sdkconfig_option("CONFIG_ESP_HOSTED_HOST_FEAT_BT", True)
 
     # Check if BLE Client is needed (via esp32_ble_tracker or esp32_ble_client)

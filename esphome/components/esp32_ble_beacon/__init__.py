@@ -19,9 +19,19 @@ CONF_MAX_INTERVAL = "max_interval"
 CONF_MEASURED_POWER = "measured_power"
 
 
+_TX_POWER = cv.All(cv.decibel, cv.enum(esp32_ble.TX_POWER_LEVELS, int=True))
+
+
 def validate_config(config: ConfigType) -> ConfigType:
     if config[CONF_MIN_INTERVAL] > config.get(CONF_MAX_INTERVAL):
         raise cv.Invalid("min_interval must be <= max_interval")
+    if not esp32_ble.external_controller():
+        config.setdefault(CONF_TX_POWER, _TX_POWER("3dBm"))
+    elif CONF_TX_POWER in config:
+        raise cv.Invalid(
+            "The external Bluetooth controller sets its own transmit power",
+            path=[CONF_TX_POWER],
+        )
     return config
 
 
@@ -43,11 +53,7 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(CONF_MEASURED_POWER, default=-59): cv.int_range(
                 min=-128, max=0
             ),
-            cv.OnlyWithout(CONF_TX_POWER, "esp32_hosted", default="3dBm"): cv.All(
-                cv.conflicts_with_component("esp32_hosted"),
-                cv.decibel,
-                cv.enum(esp32_ble.TX_POWER_LEVELS, int=True),
-            ),
+            cv.Optional(CONF_TX_POWER): _TX_POWER,
         }
     ).extend(cv.COMPONENT_SCHEMA),
     validate_config,

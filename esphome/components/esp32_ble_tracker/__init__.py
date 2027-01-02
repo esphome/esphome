@@ -153,13 +153,24 @@ def _scan_window_default() -> TimePeriod:
     return cv.positive_time_period(ble_device_base.DEFAULT_SCAN_WINDOW)
 
 
+def _software_coexistence_default() -> bool:
+    """Schema default for software_coexistence, applied only with wifi.
+
+    An external controller (esp32_hosted, ble_hci_uart) has a radio of its
+    own, so there is nothing to share with wifi.
+    """
+    return not esp32_ble.external_controller()
+
+
 def _raise_defaulted_scan_window(config: ConfigType) -> ConfigType:
     """Raise a defaulted scan window to the interval where that is safe.
 
-    Only when the coexistence arbiter is compiled in (software_coexistence,
-    present iff wifi is configured and not disabled by the user) and the IDF
-    honors the window strictly (>= 5.5.5); without the arbiter a full-duty
-    scan would starve wifi outright, and a user-set window is never touched.
+    With an external controller, whose radio is not shared with wifi. With
+    the ESP32's own radio, only when the coexistence arbiter is compiled in
+    (software_coexistence, present iff wifi is configured and not disabled by
+    the user) and the IDF honors the window strictly (>= 5.5.5); without the
+    arbiter a full-duty scan would starve wifi outright. A user-set window is
+    never touched.
     The raise also arms the short window used while a GATT connection or the
     wifi AP is active.
     Raising to the interval cannot invalidate the already-validated
@@ -167,10 +178,12 @@ def _raise_defaulted_scan_window(config: ConfigType) -> ConfigType:
     checked against the window here, after the raise.
     """
     params = config[CONF_SCAN_PARAMETERS]
-    if (
-        _get_data().scan_window_defaulted
-        and config.get(CONF_SOFTWARE_COEXISTENCE)
-        and idf_version() >= IDF_SCAN_WINDOW_FIX_VERSION
+    if _get_data().scan_window_defaulted and (
+        esp32_ble.external_controller()
+        or (
+            config.get(CONF_SOFTWARE_COEXISTENCE)
+            and idf_version() >= IDF_SCAN_WINDOW_FIX_VERSION
+        )
     ):
         # Copy so the config dump shows a plain value instead of a YAML
         # anchor/alias pair pointing at the interval.
@@ -199,13 +212,13 @@ def _warn_long_scan_window_with_wifi(config: ConfigType) -> ConfigType:
 
     Runs after _raise_defaulted_scan_window so it sees the final window.
     software_coexistence is only present when wifi is configured, so ethernet
-    builds never warn: BLE has the radio to itself there. Presence is what
-    matters, not the value; with the arbiter disabled a long window starves
-    wifi outright.
+    builds never warn: BLE has the radio to itself there, as it does with an
+    external controller. Presence is what matters, not the value; with the
+    arbiter disabled a long window starves wifi outright.
     """
     params = config[CONF_SCAN_PARAMETERS]
     window = params[CONF_WINDOW]
-    if CONF_SOFTWARE_COEXISTENCE not in config:
+    if CONF_SOFTWARE_COEXISTENCE not in config or esp32_ble.external_controller():
         return config
     if window <= MAX_RECOMMENDED_WIFI_SCAN_WINDOW:
         return config
@@ -265,7 +278,9 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(CONF_ON_SCAN_END): automation.validate_automation(
                 {cv.GenerateID(CONF_TRIGGER_ID): cv.declare_id(BLEEndOfScanTrigger)}
             ),
-            cv.OnlyWith(CONF_SOFTWARE_COEXISTENCE, "wifi", default=True): bool,
+            cv.OnlyWith(
+                CONF_SOFTWARE_COEXISTENCE, "wifi", default=_software_coexistence_default
+            ): bool,
         }
     ).extend(cv.COMPONENT_SCHEMA),
     validate_max_connections_deprecated,

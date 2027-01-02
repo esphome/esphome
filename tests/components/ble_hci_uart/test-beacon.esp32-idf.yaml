@@ -1,0 +1,12 @@
+packages:
+  uart: !include ../../test_build_components/common/uart/esp32-idf.yaml
+
+esp32_ble:
+
+esp32_ble_beacon:
+  type: iBeacon
+  uuid: c29ce823-e67a-4e71-bff2-abaa32e77a98
+
+ble_hci_uart:
+  rts_pin: GPIO18
+  cts_pin: GPIO19

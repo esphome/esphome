@@ -142,6 +142,9 @@ class AdvPayload {
   uint8_t len_{0};
 };
 
+/// AdvContent::tx_power_dbm when it is not known: the field is left out. 127 is HCI's "not available".
+inline constexpr int8_t TX_POWER_UNKNOWN = 127;
+
 /// What the services advertising carries. A set `priority_uuid` (also in `uuids`) gets the advertising packet.
 struct AdvContent {
   std::span<const ESPBTUUID> uuids;
@@ -167,7 +170,8 @@ inline void build_adv_packets(const AdvContent &content, AdvPayload &adv, AdvPay
     adv.add_name(content.name, content.name_len);
   rsp.add_name(content.name, content.name_len);
   extras.add_manufacturer_data(content.manufacturer_data);
-  rsp.add_tx_power(content.tx_power_dbm);
+  if (content.tx_power_dbm != TX_POWER_UNKNOWN)
+    rsp.add_tx_power(content.tx_power_dbm);
   AdvPayload::UuidsSent sent{};
   if (priority) {
     adv.add_uuids({&content.priority_uuid, 1});

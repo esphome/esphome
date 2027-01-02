@@ -1,0 +1,7 @@
+substitutions:
+  rts_pin: GPIO18
+  cts_pin: GPIO19
+
+packages:
+  uart: !include ../../test_build_components/common/uart/esp32-idf.yaml
+  common: !include common.yaml

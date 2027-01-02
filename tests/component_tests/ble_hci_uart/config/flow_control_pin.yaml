@@ -1,0 +1,24 @@
+esphome:
+  name: test
+
+esp32:
+  variant: esp32
+  framework:
+    type: esp-idf
+
+uart:
+  id: hci_bus
+  tx_pin: GPIO17
+  rx_pin: GPIO16
+  baud_rate: 115200
+  flow_control_pin: GPIO4
+
+esp32_ble:
+
+esp32_ble_beacon:
+  type: iBeacon
+  uuid: c29ce823-e67a-4e71-bff2-abaa32e77a98
+
+ble_hci_uart:
+  rts_pin: GPIO18
+  cts_pin: GPIO19
