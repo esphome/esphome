@@ -196,7 +196,15 @@ void SX1509Component::setup_keypad_() {
     }
   }
   scan_time_bits &= 0b111;  // Scan time is bits 2:0
-  temp_byte = sleep_time_ | scan_time_bits;
+  // Auto sleep time is bits 6:4: 001 is 128 ms and each step doubles it, up to 111 for 8 s
+  uint8_t sleep_time_bits = 0;
+  for (uint8_t i = 7; i > 0; i--) {
+    if (this->sleep_time_ & (1 << (i + 6))) {
+      sleep_time_bits = i;
+      break;
+    }
+  }
+  temp_byte = (sleep_time_bits << 4) | scan_time_bits;
   this->write_byte(REG_KEY_CONFIG_1, temp_byte);
   temp_byte = ((this->rows_ - 1) & 0b111) << 3;  // 0 = off, 0b001 = 2 rows, 0b111 = 8 rows, etc.
   temp_byte |= (this->cols_ - 1) & 0b111;        // 0b000 = 1 column, ob111 = 8 columns, etc.
