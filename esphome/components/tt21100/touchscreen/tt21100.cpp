@@ -17,12 +17,13 @@ struct TT21100ButtonReport {
   uint16_t btn_signal[MAX_BUTTONS];
 } __attribute__((packed));
 
+// Bit-fields are allocated from the least significant bit, so each byte lists its fields from bit 0 up
 struct TT21100TouchRecord {
-  uint8_t : 5;
   uint8_t touch_type : 3;
-  uint8_t tip : 1;
-  uint8_t event_id : 2;
+  uint8_t : 5;
   uint8_t touch_id : 5;
+  uint8_t event_id : 2;
+  uint8_t tip : 1;
   uint16_t x;
   uint16_t y;
   uint8_t pressure;
@@ -34,12 +35,12 @@ struct TT21100TouchReport {
   uint16_t length;
   uint8_t report_id;
   uint16_t timestamp;
-  uint8_t : 2;
-  uint8_t large_object : 1;
   uint8_t record_num : 5;
-  uint8_t report_counter : 2;
-  uint8_t : 3;
+  uint8_t large_object : 1;
+  uint8_t : 2;
   uint8_t noise_effect : 3;
+  uint8_t : 3;
+  uint8_t report_counter : 2;
   TT21100TouchRecord touch_record[MAX_TOUCH_POINTS];
 } __attribute__((packed));
 
@@ -117,7 +118,7 @@ void TT21100Touchscreen::update_touches() {
                  i, touch->touch_type, touch->tip, touch->event_id, touch->touch_id, touch->x, touch->y,
                  touch->pressure, touch->major_axis_length, touch->orientation);
 
-        this->add_raw_touch_position_(touch->tip, touch->x, touch->y, touch->pressure);
+        this->add_raw_touch_position_(touch->touch_id, touch->x, touch->y, touch->pressure);
       }
     }
   }
