@@ -130,7 +130,7 @@ float TSL2561Sensor::get_integration_time_ms_() {
     case TSL2561_INTEGRATION_14MS:
       return 13.7f;
     case TSL2561_INTEGRATION_101MS:
-      return 100.0f;
+      return 101.0f;
     case TSL2561_INTEGRATION_402MS:
       return 402.0f;
   }
