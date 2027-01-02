@@ -657,16 +657,6 @@ void CH934XChannel::write_array(const uint8_t *data, size_t len) {
   this->parent_->start_output(this);
 }
 
-static void fix_mps(const usb_ep_desc_t *ep) {
-  if (ep != nullptr) {
-    auto *ep_mutable = const_cast<usb_ep_desc_t *>(ep);
-    if (ep->wMaxPacketSize > usb_host::USB_MAX_PACKET_SIZE) {
-      ESP_LOGW(TAG, "Corrected MPS of EP 0x%02X from %u to %u", static_cast<uint8_t>(ep->bEndpointAddress & 0xFF),
-               ep->wMaxPacketSize, usb_host::USB_MAX_PACKET_SIZE);
-      ep_mutable->wMaxPacketSize = usb_host::USB_MAX_PACKET_SIZE;
-    }
-  }
-}
 void USBUartTypeCH934X::on_connected() {
   ESP_LOGI(TAG, "CH934X connected (VID=%04X, PID=%04X)", this->vid_, this->pid_);
 
@@ -677,10 +667,15 @@ void USBUartTypeCH934X::on_connected() {
     return;
   }
 
-  fix_mps(this->uart_host_dev_.in_ep);
-  fix_mps(this->uart_host_dev_.out_ep);
-  fix_mps(this->uart_host_dev_.ep_cmd_read);
-  fix_mps(this->uart_host_dev_.ep_cmd_write);
+  // A read shorter than the packet size fails, so nothing would be received
+  const uint16_t packet_size = this->uart_host_dev_.in_ep->wMaxPacketSize;
+  if (packet_size > usb_host::USB_MAX_PACKET_SIZE) {
+    ESP_LOGE(TAG, "The device uses %u-byte packets: set 'max_packet_size: %u' in 'usb_host'", packet_size, packet_size);
+    this->status_set_error(LOG_STR("max_packet_size of usb_host is too small"));
+    this->uart_host_dev_ = {};  // nothing was claimed
+    this->disconnect();
+    return;
+  }
 
   for (auto *channel : this->channels_) {
     channel->cdc_dev_.bulk_interface_number = this->uart_host_dev_.data_interface;
@@ -692,6 +687,7 @@ void USBUartTypeCH934X::on_connected() {
     ESP_LOGE(TAG, "usb_host_interface_claim failed: %s, intf=%d", esp_err_to_name(err),
              this->uart_host_dev_.data_interface);
     this->status_set_error(LOG_STR("usb_host_interface_claim failed"));
+    this->uart_host_dev_ = {};  // nothing was claimed
     this->disconnect();
     return;
   }
