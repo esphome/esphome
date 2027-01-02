@@ -51,7 +51,7 @@ from esphome.const import (
     KEY_TARGET_PLATFORM,
     PlatformFramework,
 )
-from esphome.core import CORE, ID, entity_helpers
+from esphome.core import CORE, ID, app_lists, entity_helpers
 from esphome.core.entity_helpers import (
     UNRESOLVED_PROPERTY,
     _check_report_deprecation,
@@ -159,7 +159,13 @@ def _declared(name: str) -> ID:
 
 
 def _info(var: MockObj) -> EntityInfoRow:
-    return get_entity_info(CORE.cpp_global_section + CORE.cpp_main_section, str(var))
+    # The table is only emitted after all jobs
+    table = (
+        f"ENTITY_INFOS PROGMEM = {cg.ArrayInitializer(*app_lists._get_state().infos)};"
+    )
+    return get_entity_info(
+        f"{CORE.cpp_global_section}\n{table}\n{CORE.cpp_main_section}", str(var)
+    )
 
 
 @pytest.mark.asyncio
@@ -204,9 +210,9 @@ async def test_entity_name_length_counts_bytes() -> None:
     """The record gives the length of the name in UTF-8 bytes."""
     var = MockObj("sensor1")
     config = {CONF_NAME: "Küche", CONF_DISABLED_BY_DEFAULT: False}
-    await _setup_entity_impl(var, config, "sensor")
-    finalize_entity_strings(var, config)
-    assert r'= {{{"K\303\274che", 6}, ' in CORE.cpp_global_section
+    await setup_entity(var, config, "sensor")
+    (record,) = app_lists._get_state().infos
+    assert str(record).startswith(r'{{"K\303\274che", 6}, ')
 
 
 @pytest.mark.asyncio
@@ -666,8 +672,7 @@ async def _setup_unnamed(
     if device_id is not None:
         new_Pvariable(device_id)
         config[CONF_DEVICE_ID] = device_id
-    await _setup_entity_impl(var, config, "sensor")
-    finalize_entity_strings(var, config)
+    await setup_entity(var, config, "sensor")
     return var
 
 
@@ -705,10 +710,13 @@ async def test_entity_without_a_name_and_mac_suffix(friendly_name: str) -> None:
     """The suffix is only known on the device."""
     await _setup_unnamed(friendly_name, True, None, [])
     assert CORE.cpp_main_section.splitlines()[0] == (
-        f'sensor1->configure_entity_(ESPHOME_PSTR(""), 0, {_DISABLED_BY_DEFAULT});'
-        "  // disabled_by_default"
+        "sensor1->set_fallback_info_(&sensor1_info);  // disabled_by_default"
     )
-    assert "EntityInfo" not in CORE.cpp_global_section
+    assert (
+        "static esphome::EntityInfo sensor1_info"
+        f"{{{{}}, 0, {_FALLBACK_NAME | _DISABLED_BY_DEFAULT}}};"
+        in CORE.cpp_global_section
+    )
 
 
 @pytest.mark.asyncio

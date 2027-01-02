@@ -51,6 +51,10 @@ auto name_reader(const ProgmemStringRef &name) {
 
 const EntityInfo EMPTY_ENTITY_INFO PROGMEM{.fields = 1UL << ENTITY_FIELD_FALLBACK_NAME_SHIFT};
 
+#ifdef ESPHOME_ENTITY_INFO_COUNT
+void EntityBase::use_entity_info_(uint32_t index) { this->set_entity_info_(&ENTITY_INFOS[index]); }
+#endif
+
 EntityInfo *EntityBase::ram_info_() {
   if (!this->flags_.info_in_ram) {
     this->info_ = new EntityInfo(progmem_load(this->info_));  // NOLINT(cppcoreguidelines-owning-memory)
@@ -59,36 +63,43 @@ EntityInfo *EntityBase::ram_info_() {
   return const_cast<EntityInfo *>(this->info_);
 }
 
+void EntityBase::set_fallback_info_(EntityInfo *info) {
+  StringRef fallback;
+#ifdef USE_DEVICES
+  if (info->device != nullptr) {
+    fallback = StringRef(info->device->get_name());
+  } else
+#endif
+  {
+    // Bug-for-bug compatibility with OLD behavior:
+    // - With MAC suffix: OLD code used App.get_friendly_name() directly (no fallback)
+    // - Without MAC suffix: OLD code used pre-computed object_id with fallback to device name
+    const auto &friendly = App.get_friendly_name();
+    if constexpr (Application::is_name_add_mac_suffix_enabled()) {
+      // MAC suffix enabled - use friendly_name directly (even if empty) for compatibility
+      fallback = friendly;
+    } else {
+      // No MAC suffix - fallback to device name if friendly_name is empty
+      fallback = !friendly.empty() ? friendly : App.get_name();
+    }
+  }
+  info->name = ProgmemStringRef(fallback);
+  info->key = fnv1_hash_bytes(fallback.c_str(), fallback.size());
+  this->set_entity_info_(info);
+  this->flags_.info_in_ram = true;
+}
+
 void EntityBase::configure_entity_(const char *name, uint32_t entity_key, uint32_t entity_fields) {
   EntityInfo *info = this->ram_info_();
   info->name = ProgmemStringRef(name, ESPHOME_strlen_P(name));
+  info->fields = entity_fields;
   if (info->name.empty()) {
-    StringRef fallback;
-#ifdef USE_DEVICES
-    if (info->device != nullptr) {
-      fallback = StringRef(info->device->get_name());
-    } else
-#endif
-    {
-      // Bug-for-bug compatibility with OLD behavior:
-      // - With MAC suffix: OLD code used App.get_friendly_name() directly (no fallback)
-      // - Without MAC suffix: OLD code used pre-computed object_id with fallback to device name
-      const auto &friendly = App.get_friendly_name();
-      if constexpr (Application::is_name_add_mac_suffix_enabled()) {
-        // MAC suffix enabled - use friendly_name directly (even if empty) for compatibility
-        fallback = friendly;
-      } else {
-        // No MAC suffix - fallback to device name if friendly_name is empty
-        fallback = !friendly.empty() ? friendly : App.get_name();
-      }
-    }
-    info->name = ProgmemStringRef(fallback);
-    entity_fields |= 1UL << ENTITY_FIELD_FALLBACK_NAME_SHIFT;
-    entity_key = 0;
+    info->fields |= 1UL << ENTITY_FIELD_FALLBACK_NAME_SHIFT;
+    this->set_fallback_info_(info);
+    return;
   }
   // 0: hash the name here
   info->key = entity_key != 0 ? entity_key : fnv1_hash_bytes(info->name.size(), name_reader(info->name));
-  info->fields = entity_fields;
   this->flags_.internal = (entity_fields >> ENTITY_FIELD_INTERNAL_SHIFT) & 1;
 }
 

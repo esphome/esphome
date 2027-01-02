@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <span>
 #include <string>
@@ -91,6 +92,11 @@ struct EntityInfo {
   Device *device;
 #endif
 };
+
+#ifdef ESPHOME_ENTITY_INFO_COUNT
+/// One record per entity configured by setup()
+extern const std::array<EntityInfo, ESPHOME_ENTITY_INFO_COUNT> ENTITY_INFOS;
+#endif
 
 /// For entities that were never configured
 extern const EntityInfo EMPTY_ENTITY_INFO;
@@ -251,6 +257,12 @@ class EntityBase {
     this->flags_.info_in_ram = false;
     this->flags_.internal = this->field_<ENTITY_FIELD_INTERNAL_SHIFT, 1>();
   }
+
+  /// Codegen only, not an API: takes the index in ENTITY_INFOS, which costs less flash in setup() than an address.
+  void use_entity_info_(uint32_t index);
+
+  /// Codegen only, not an API: adds the name and key to a record in RAM; with a MAC suffix they are known at boot.
+  void set_fallback_info_(EntityInfo *info);
 
   /// Codegen only, not an API: sets up an entity in RAM when its name or device is not known at build time.
   void configure_entity_(const char *name, uint32_t entity_key, uint32_t entity_fields);
