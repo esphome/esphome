@@ -1,4 +1,4 @@
-"""Sensors named on the device. Not an API, only kept working as a courtesy."""
+"""Sensors named on the device; not an API."""
 
 import esphome.codegen as cg
 from esphome.components import sensor

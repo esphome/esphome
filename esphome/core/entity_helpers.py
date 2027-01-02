@@ -327,15 +327,12 @@ def queue_entity_register(method_name: str, config: ConfigType) -> None:
 
 
 def finalize_entity_strings(var: MockObj, config: ConfigType) -> None:
-    """Emit the entity's constant EntityInfo record and the call that hands it over.
+    """Emit the entity's EntityInfo record and the call that hands it over.
 
     Call this at the end of each component's setup function, after
     setup_entity() and any register_device_class/register_unit_of_measurement calls.
 
-    Emits ``Application::configure_<entity>(var, index)`` and adds the entity to its ``App`` list
-    when queue_entity_register() was called for it, otherwise ``var->use_entity_info_(index)``.
-    ``var->set_fallback_info_(...)`` is used when the name is only known at boot, and
-    ``var->configure_entity_(...)`` when the address of the device is not known.
+    Adds the entity to its ``App`` list when queue_entity_register() was called for it.
     """
     dc_idx = config.get(_KEY_DC_IDX, 0)
     uom_idx = config.get(_KEY_UOM_IDX, 0)
@@ -365,7 +362,7 @@ def finalize_entity_strings(var: MockObj, config: ConfigType) -> None:
     if not own_name:
         packed |= 1 << _FALLBACK_NAME_SHIFT
     if not name and device is None:
-        # The MAC suffix is only known on the device, which adds the name and key
+        # The MAC suffix is only known on the device
         info = unique_global_id(f"{var}_info", _ENTITY_INFO)
         add_global(RawStatement(f"static {_ENTITY_INFO} {info}{{{{}}, 0, {packed}}};"))
         CORE.register_variable(info, MockObj(info, "."))
@@ -394,7 +391,6 @@ def finalize_entity_strings(var: MockObj, config: ConfigType) -> None:
 def _entity_info(
     var: MockObj, name: str, fields: int, device_address: str | None
 ) -> int:
-    """Add the constant EntityInfo record of ``var`` and return its index."""
     return app_lists.add_entity_info(
         var,
         ArrayInitializer(
@@ -425,11 +421,7 @@ def _fallback_name(config: ConfigType) -> str:
 def get_base_entity_name(
     name: str, friendly_name: str | None, device_name: str | None = None
 ) -> str:
-    """Return the name that is hashed into the key of an entity.
-
-    Same order as C++ EntityBase::set_fallback_info_(), without the MAC suffix, which is
-    the same for every entity of a device.
-    """
+    """Return the name that is hashed into the key; same order as EntityBase::set_fallback_info_()."""
     return name or device_name or friendly_name or CORE.name
 
 
@@ -489,7 +481,6 @@ async def _setup_entity_impl(var: MockObj, config: ConfigType, platform: str) ->
         # For finalize_entity_strings(), which is not async
         await get_variable(device_id_obj)
 
-    # Store flags for packing in finalize_entity_strings()
     config[_KEY_DISABLED_BY_DEFAULT] = int(config[CONF_DISABLED_BY_DEFAULT])
     if CONF_INTERNAL in config:
         config[_KEY_INTERNAL] = int(config[CONF_INTERNAL])

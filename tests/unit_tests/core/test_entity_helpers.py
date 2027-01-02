@@ -248,7 +248,6 @@ async def test_setup_entity_disabled_by_default(
 
     await _setup_entity_impl(var, config, "sensor")
 
-    # Packed into the fields by finalize_entity_strings()
     assert config.get("_entity_disabled_by_default") == 1
 
 
@@ -733,7 +732,7 @@ async def test_entity_without_a_name_on_an_unlisted_device() -> None:
 @pytest.mark.asyncio
 @pytest.mark.parametrize("name", ["Flow", ""])
 async def test_entity_on_a_device_from_a_runtime_pointer(name: str) -> None:
-    """A pointer that is assigned in setup() cannot be part of a constant record."""
+    """Its value is not known at build time."""
     device_id = _declared("sub_device")
     CORE.config = {
         CONF_ESPHOME: {CONF_DEVICES: [{CONF_ID: device_id, CONF_NAME: "Pump"}]}
@@ -1048,7 +1047,6 @@ async def test_finalize_comment_sanitization(
     await _setup_entity_impl(var, config2, "sensor")
     finalize_entity_strings(var, config2)
     comment_line = _info(var).comment
-    # A newline would end the match before the text that follows it
     assert "INJECTED_CODE" in comment_line  # still visible but safe in comment
 
 
