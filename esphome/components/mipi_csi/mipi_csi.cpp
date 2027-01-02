@@ -547,6 +547,9 @@ void MipiCsiCamera::capture_task(void *param) {
 
 void MipiCsiCamera::loop() {
   const uint32_t now = App.get_loop_component_start_time();
+  // While images are asked for, see at once when one is released and the next frame is due: waiting for the next
+  // loop interval can miss a sensor frame
+  this->high_freq_.set(this->has_requested_image_());
 
   // Release the previous image once every consumer has finished reading it, which frees the
   // encoder's output buffer for the next frame.
@@ -570,9 +573,6 @@ void MipiCsiCamera::loop() {
 #ifdef USE_MIPI_CSI_IMAGE_CALLBACK
       this->image_callback_.call(CameraImageData{this->current_image_->get_data_buffer(), length});
 #endif
-      // Check again at once whether the image was released and the next frame is due, instead of after the next
-      // loop interval, which can miss a sensor frame
-      App.wake_loop_threadsafe();
       return;
     }
   }
