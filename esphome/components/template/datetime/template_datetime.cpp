@@ -6,27 +6,23 @@
 
 namespace esphome::template_ {
 
-static const char *const TAG = "template.datetime";
+ESPHOME_LOG_TAG(TAG, "template.datetime");
 
 void TemplateDateTime::setup() {
   if (this->f_.has_value())
     return;
 
-  ESPTime state{};
-
-  if (!this->restore_value_) {
-    state = this->initial_value_;
-  } else {
+  ESPTime state = this->initial_value_;
+#ifdef USE_TEMPLATE_DATETIME_PREFERENCES
+  if (this->restore_value_) {
     datetime::DateTimeEntityRestoreState temp;
     this->pref_ = this->make_entity_preference<datetime::DateTimeEntityRestoreState>(194434090U);
     if (this->pref_.load(&temp)) {
       temp.apply(this);
       return;
-    } else {
-      // set to inital value if loading from pref failed
-      state = this->initial_value_;
     }
   }
+#endif
 
   this->year_ = state.year;
   this->month_ = state.month;
@@ -86,7 +82,9 @@ void TemplateDateTime::control(const datetime::DateTimeCall &call) {
   if (has_second)
     value.second = *opt_second;
 
-  this->set_trigger_.trigger(value);
+#ifdef USE_TEMPLATE_DATETIME_SET_ACTION
+  this->set_action_(value);
+#endif
 
   if (this->optimistic_) {
     if (has_year)
@@ -104,41 +102,19 @@ void TemplateDateTime::control(const datetime::DateTimeCall &call) {
     this->publish_state();
   }
 
+#ifdef USE_TEMPLATE_DATETIME_PREFERENCES
   if (this->restore_value_) {
     datetime::DateTimeEntityRestoreState temp = {};
-    if (has_year) {
-      temp.year = *opt_year;
-    } else {
-      temp.year = this->year_;
-    }
-    if (has_month) {
-      temp.month = *opt_month;
-    } else {
-      temp.month = this->month_;
-    }
-    if (has_day) {
-      temp.day = *opt_day;
-    } else {
-      temp.day = this->day_;
-    }
-    if (has_hour) {
-      temp.hour = *opt_hour;
-    } else {
-      temp.hour = this->hour_;
-    }
-    if (has_minute) {
-      temp.minute = *opt_minute;
-    } else {
-      temp.minute = this->minute_;
-    }
-    if (has_second) {
-      temp.second = *opt_second;
-    } else {
-      temp.second = this->second_;
-    }
+    temp.year = opt_year.value_or(this->year_);
+    temp.month = opt_month.value_or(this->month_);
+    temp.day = opt_day.value_or(this->day_);
+    temp.hour = opt_hour.value_or(this->hour_);
+    temp.minute = opt_minute.value_or(this->minute_);
+    temp.second = opt_second.value_or(this->second_);
 
     this->pref_.save(&temp);
   }
+#endif
 }
 
 void TemplateDateTime::dump_config() {

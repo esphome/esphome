@@ -8,7 +8,9 @@
 #include "esphome/components/sensor/filter.h"
 #endif
 
+#include <cmath>
 #include <initializer_list>
+#include <iterator>
 #include <memory>
 
 namespace esphome::sensor {
@@ -18,13 +20,94 @@ class Sensor;
 void log_sensor(const char *tag, const char *prefix, const char *type, Sensor *obj);
 
 #define LOG_SENSOR(prefix, type, obj) log_sensor(TAG, prefix, LOG_STR_LITERAL(type), obj)
+/// Log every sensor of obj's SUB_SENSORS() list.
+#define LOG_SUB_SENSORS(obj) (obj)->dump_sub_sensors_(TAG)
 
 #define SUB_SENSOR(name) \
  protected: \
   sensor::Sensor *name##_sensor_{nullptr}; \
 \
  public: \
-  void set_##name##_sensor(sensor::Sensor *sensor) { this->name##_sensor_ = sensor; }
+  ESPHOME_SUB_SENSORS_SETTER_(name)
+
+#ifdef USE_ESP8266
+using SubSensorLabels = const char *;  // one flash string with a NUL after each label
+#else
+using SubSensorLabels = const char *const *;  // one pointer per label, so identical strings can share storage
+#endif
+/// Log the count sensors of a SUB_SENSORS() list; used by its dump method. count must be at least 1.
+void log_sub_sensors(const char *tag, SubSensorLabels labels, Sensor *const *sensors, size_t count);
+
+/**
+ * Declare sub-sensors as SUB_SENSOR(name) would; LOG_SUB_SENSORS(this) in dump_config() then logs each one as
+ * LOG_SENSOR("  ", label, ...) does. One list per class, of up to 128 entries; the members share storage with the
+ * array sub_sensors_, which relies on GCC/Clang anonymous structs and reading through the union.
+ *
+ *   SUB_SENSORS((voltage, "Voltage"), (current, "Current"))
+ *
+ * An entry that only some builds have goes through a component macro that expands to its arguments or to nothing:
+ * MY_HUB_EXTRA((extra, "Extra"), (more, "More")), with #define MY_HUB_EXTRA(...) __VA_ARGS__ under #ifdef.
+ */
+#define SUB_SENSORS(...) ESPHOME_SUB_SENSORS_(ESPHOME_SUB_SENSORS_SEQ_(__VA_ARGS__))
+#define ESPHOME_SUB_SENSORS_(LIST) \
+  static_assert(0 ESPHOME_SUB_SENSORS_COUNT_A LIST() > 0, "SUB_SENSORS() needs at least one entry in this build"); \
+\
+ protected: \
+  union { \
+    struct { \
+      ESPHOME_SUB_SENSORS_MEMBER_A LIST() \
+    }; \
+    sensor::Sensor *sub_sensors_[0 ESPHOME_SUB_SENSORS_COUNT_A LIST()]{}; \
+  }; \
+  void dump_sub_sensors_(const char *tag) const { \
+    ESPHOME_SUB_SENSORS_LABELS_(ESPHOME_SUB_SENSORS_LABEL_A LIST()) \
+    sensor::log_sub_sensors(tag, LABELS, this->sub_sensors_, std::size(this->sub_sensors_)); \
+  } \
+\
+ public: \
+  ESPHOME_SUB_SENSORS_SETTER_A LIST()
+
+#define ESPHOME_SUB_SENSORS_SETTER_(name, ...) \
+  void set_##name##_sensor(sensor::Sensor *s) { this->name##_sensor_ = s; }
+#ifdef USE_ESP8266
+// A PROGMEM array, not PSTR(): the linker splits a PSTR() at each NUL and merges the pieces with other strings.
+#define ESPHOME_SUB_SENSORS_LABELS_(...) static constexpr char LABELS[] PROGMEM = __VA_ARGS__;
+#define ESPHOME_SUB_SENSORS_LABEL_(name, label) label "\0"
+#else
+#define ESPHOME_SUB_SENSORS_LABELS_(...) static constexpr const char *const LABELS[] = {__VA_ARGS__};
+#define ESPHOME_SUB_SENSORS_LABEL_(name, label) label,
+#endif
+
+// Walk the sequence LIST, (a, "A")(b, "B"): each _A and _B macro handles one entry and names the other for the
+// next, and the empty () after the last entry ends the walk.
+#define ESPHOME_SUB_SENSORS_MEMBER_A(name, ...) __VA_OPT__(sensor::Sensor *name##_sensor_; ESPHOME_SUB_SENSORS_MEMBER_B)
+#define ESPHOME_SUB_SENSORS_MEMBER_B(name, ...) __VA_OPT__(sensor::Sensor *name##_sensor_; ESPHOME_SUB_SENSORS_MEMBER_A)
+#define ESPHOME_SUB_SENSORS_COUNT_A(...) __VA_OPT__(+1 ESPHOME_SUB_SENSORS_COUNT_B)
+#define ESPHOME_SUB_SENSORS_COUNT_B(...) __VA_OPT__(+1 ESPHOME_SUB_SENSORS_COUNT_A)
+#define ESPHOME_SUB_SENSORS_LABEL_A(...) __VA_OPT__(ESPHOME_SUB_SENSORS_LABEL_(__VA_ARGS__) ESPHOME_SUB_SENSORS_LABEL_B)
+#define ESPHOME_SUB_SENSORS_LABEL_B(...) __VA_OPT__(ESPHOME_SUB_SENSORS_LABEL_(__VA_ARGS__) ESPHOME_SUB_SENSORS_LABEL_A)
+#define ESPHOME_SUB_SENSORS_SETTER_A(...) \
+  __VA_OPT__(ESPHOME_SUB_SENSORS_SETTER_(__VA_ARGS__) ESPHOME_SUB_SENSORS_SETTER_B)
+#define ESPHOME_SUB_SENSORS_SETTER_B(...) \
+  __VA_OPT__(ESPHOME_SUB_SENSORS_SETTER_(__VA_ARGS__) ESPHOME_SUB_SENSORS_SETTER_A)
+
+// Turn the comma list into that sequence, two entries per step, dropping empty entries (optional ones this build
+// leaves out); the empty last argument pairs up an odd entry. AGAIN_ () only expands on the next rescan; the
+// 4 * 4 * 4 nest of SSX macros gives enough rescans for 170 entries.
+#define ESPHOME_SUB_SENSORS_SEQ_(...) \
+  __VA_OPT__(ESPHOME_SSX2_(ESPHOME_SSX2_(ESPHOME_SSX2_(ESPHOME_SSX2_(ESPHOME_SUB_SENSORS_STEP_(__VA_ARGS__, ))))))
+#define ESPHOME_SUB_SENSORS_STEP_(a, b, ...) \
+  a b __VA_OPT__(ESPHOME_SUB_SENSORS_AGAIN_ ESPHOME_SUB_SENSORS_PARENS_(__VA_ARGS__))
+#define ESPHOME_SUB_SENSORS_AGAIN_() ESPHOME_SUB_SENSORS_STEP_
+#define ESPHOME_SUB_SENSORS_PARENS_ ()
+#define ESPHOME_SSX2_(...) ESPHOME_SSX1_(ESPHOME_SSX1_(ESPHOME_SSX1_(ESPHOME_SSX1_(__VA_ARGS__))))
+#define ESPHOME_SSX1_(...) ESPHOME_SSX0_(ESPHOME_SSX0_(ESPHOME_SSX0_(ESPHOME_SSX0_(__VA_ARGS__))))
+#define ESPHOME_SSX0_(...) __VA_ARGS__
+
+/// Declare set_<name>_sensor(idx, sensor), storing into this->array[idx].field; the class declares the array.
+#define SUB_SENSOR_INDEXED(name, array, field) \
+ public: \
+  void set_##name##_sensor(uint8_t idx, sensor::Sensor *sensor) { this->array[idx].field = sensor; }
 
 /**
  * Sensor state classes
@@ -80,9 +163,8 @@ class Sensor : public EntityBase {
    * This may look like:
    *
    * sensor->add_filters({
-   *   LambdaFilter([&](float value) -> optional<float> { return 42/value; }),
-   *   OffsetFilter(1),
-   *   SlidingWindowMovingAverageFilter(15, 15), // average over last 15 values
+   *   new RoundFilter(1),
+   *   new SlidingWindowMovingAverageFilter(15, 15, 1), // average over last 15 values
    * });
    */
   void add_filters(std::initializer_list<Filter *> filters);
@@ -96,18 +178,20 @@ class Sensor : public EntityBase {
 
   /// Getter-syntax for .state.
   float get_state() const { return this->state; }
-  /// Getter-syntax for .raw_state
+  /// Get the last state received by publish_state(), before any filters were applied.
   float get_raw_state() const {
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
-    return this->raw_state;
-#pragma GCC diagnostic pop
+#ifdef USE_SENSOR_FILTER
+    return this->raw_state_;
+#else
+    return this->state;  // No filters compiled in, raw == filtered
+#endif
   }
 
   /** Publish a new state to the front-end.
    *
-   * First, the new state will be assigned to the raw_value. Then it's passed through all filters
-   * until it finally lands in the .value member variable and a callback is issued.
+   * The value is passed through the filter chain (when filters are compiled in) before landing in
+   * the `state` member and triggering the state callback. The pre-filter value is available via
+   * get_raw_state().
    *
    * @param state The state as a floating point number.
    */
@@ -137,20 +221,14 @@ class Sensor : public EntityBase {
    */
   float state;
 
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
-  /// @deprecated Use get_raw_state() instead. This member will be removed in ESPHome 2026.10.0.
-  ESPDEPRECATED("Use get_raw_state() instead of .raw_state. Will be removed in 2026.10.0", "2026.4.0")
-  float raw_state;
-#pragma GCC diagnostic pop
-
   void internal_send_state_to_frontend(float state);
 
  protected:
 #ifdef USE_SENSOR_FILTER
+  float raw_state_{NAN};                           ///< The last state passed to publish_state(), before filters.
   LazyCallbackManager<void(float)> raw_callback_;  ///< Storage for raw state callbacks.
 #endif
-  LazyCallbackManager<void(float)> callback_;  ///< Storage for filtered state callbacks.
+  EntityCallbackManager<void(float)> callback_;  ///< Storage for filtered state callbacks.
 
 #ifdef USE_SENSOR_FILTER
   Filter *filter_list_{nullptr};  ///< Store all active filters.
@@ -168,5 +246,21 @@ class Sensor : public EntityBase {
     uint8_t reserved : 5;  // Reserved for future use
   } sensor_flags_{};
 };
+
+/** Read another sensor as an input, such as the temperature a gas sensor compensates for.
+ *
+ * @return The state of `sensor` when it lies in [min, max] (both included); NAN when `sensor` is null, its
+ *         state is NAN (as it is before the first publish) or its state is out of range.
+ *         The caller decides whether to skip or fall back, and what to log.
+ */
+inline float source_value(const Sensor *sensor, float min, float max) {
+  if (sensor == nullptr)
+    return NAN;
+  const float value = sensor->state;
+  // isnan first: callers test the result with isnan, and the compiler can reuse this check
+  if (std::isnan(value) || value < min || value > max)
+    return NAN;
+  return value;
+}
 
 }  // namespace esphome::sensor

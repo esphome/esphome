@@ -14,14 +14,11 @@
 
 namespace esphome::i2s_audio {
 
-static const char *const TAG = "i2s_audio.spdif";
+ESPHOME_LOG_TAG(TAG, "i2s_audio.spdif");
 
-// SPDIF mode adds overhead as each sample is encapsulated in a subframe;
-// each DMA buffer can hold only 192 samples (~4ms each vs. ~15ms for standard I2S).
-// To match the standard I2S buffering duration, we use more buffers to minimize
-// the impact of the overhead, such as stuttering or audio/silence oscillation.
-// 15 buffers x 4ms = 60ms of DMA buffering (same as 4 x 15ms for standard)
-static constexpr size_t SPDIF_DMA_BUFFERS_COUNT = 15;
+// Each DMA buffer holds one 192-sample SPDIF block (4 ms at 48 kHz). Set by codegen so the queue lasts about as
+// long as the standard speaker's: shorter when code runs from PSRAM, as flash writes then do not stall the task.
+static constexpr size_t SPDIF_DMA_BUFFERS_COUNT = I2S_AUDIO_SPDIF_DMA_BUFFERS_COUNT;
 
 // Number of DMA events between upstream callbacks (~16ms = 4 events x 4ms each).
 // Matches non-SPDIF timing to prevent overwhelming upstream sync algorithms.
@@ -48,10 +45,11 @@ static esp_err_t spdif_write_cb(void *user_ctx, uint32_t *data, size_t size, Tic
   auto *speaker = static_cast<I2SAudioSpeakerSPDIF *>(user_ctx);
   size_t bytes_written = 0;
   esp_err_t err = i2s_channel_write(speaker->get_tx_handle(), data, size, &bytes_written, ticks_to_wait);
-  if (err != ESP_OK) {
+  if (err != ESP_OK || bytes_written != size) {
     ESP_LOGV(TAG, "I2S write failed: %s (wrote %zu/%zu bytes)", esp_err_to_name(err), bytes_written, size);
+    return (err != ESP_OK) ? err : ESP_FAIL;
   }
-  return err;
+  return ESP_OK;
 }
 
 void I2SAudioSpeakerSPDIF::setup() {
@@ -95,19 +93,19 @@ size_t I2SAudioSpeakerSPDIF::play(const uint8_t *data, size_t length, TickType_t
   // This avoids transient drops during stop/start transitions.
   const bool task_active = (this->speaker_task_handle_ != nullptr);
 
-  if (this->state_ != speaker::STATE_RUNNING && this->state_ != speaker::STATE_STARTING) {
+  if (!this->is_running() && this->state_ != speaker::STATE_STARTING) {
     this->start();
   }
 
-  if (!task_active && this->state_ != speaker::STATE_RUNNING) {
+  if (!task_active && !this->is_running()) {
     // Unable to write data to a running speaker, so delay the max amount of time so it can get ready
     vTaskDelay(ticks_to_wait);
     ticks_to_wait = 0;
   }
 
   size_t bytes_written = 0;
-  if (this->state_ == speaker::STATE_RUNNING || task_active) {
-    std::shared_ptr<ring_buffer::RingBuffer> temp_ring_buffer = this->audio_ring_buffer_.lock();
+  if (this->is_running() || task_active) {
+    std::shared_ptr<ring_buffer::RingBuffer> temp_ring_buffer = this->lock_ring_buffer_();
     if (temp_ring_buffer != nullptr) {
       // In SPDIF mode, a tiny wait helps avoid transient 0-byte writes during short backpressure windows.
       TickType_t effective_ticks_to_wait = ticks_to_wait;
@@ -120,6 +118,9 @@ size_t I2SAudioSpeakerSPDIF::play(const uint8_t *data, size_t length, TickType_t
         bytes_written =
             temp_ring_buffer->write_without_replacement((void *) data, length, pdMS_TO_TICKS(SPDIF_PLAY_RETRY_WAIT_MS));
       }
+    } else {
+      // No ring buffer while the task starts or after it ended; wait so callers do not spin
+      vTaskDelay(ticks_to_wait);
     }
   }
 
@@ -137,6 +138,7 @@ void I2SAudioSpeakerSPDIF::run_speaker_task() {
 
   // Reset lockstep records queue so it starts paired with the (also-reset) i2s_event_queue_.
   xQueueReset(this->write_records_queue_);
+  this->clear_lockstep_errors_();
 
   // The DMA buffers may have more bits per sample, so calculate buffer sizes based on the input audio stream info
   const size_t bytes_per_frame = this->current_stream_info_.frames_to_bytes(1);
@@ -158,42 +160,54 @@ void I2SAudioSpeakerSPDIF::run_speaker_task() {
   std::unique_ptr<audio::RingBufferAudioSource> audio_source;
 
   {
-    std::shared_ptr<ring_buffer::RingBuffer> temp_ring_buffer = ring_buffer::RingBuffer::create(ring_buffer_size);
+    std::shared_ptr<ring_buffer::RingBuffer> temp_ring_buffer =
+        ring_buffer::RingBuffer::create(ring_buffer_size, bytes_per_frame);
     audio_source = audio::RingBufferAudioSource::create(temp_ring_buffer, bytes_to_fill_single_dma_buffer,
                                                         static_cast<uint8_t>(bytes_per_frame));
     if (audio_source != nullptr) {
-      this->audio_ring_buffer_ = temp_ring_buffer;
+      this->set_ring_buffer_(temp_ring_buffer);
       successful_setup = true;
     }
+  }
+
+  // Preload DMA buffers with SPDIF-encoded silence before enabling the channel.
+  // This ensures the first data transmitted is valid SPDIF (not raw zeros from
+  // auto_clear) and prevents phantom DMA events before real audio is available.
+  // Each preloaded block pushes a 0-real-frame record so that the corresponding
+  // on_sent events drain in lockstep without crediting any audio frames. Runs with
+  // the channel disabled: at startup and after a resync.
+  auto preload_silence = [&]() -> bool {
+    bool ok = true;
+    this->spdif_encoder_->set_preload_mode(true);
+    for (size_t i = 0; i < SPDIF_DMA_BUFFERS_COUNT; i++) {
+      // i2s_channel_preload_data is non-blocking (returns immediately when the preload buffer fills), so no wait.
+      const uint32_t silence_record = 0;
+      if ((this->spdif_encoder_->flush_with_silence(0) != ESP_OK) ||
+          (xQueueSendToBack(this->write_records_queue_, &silence_record, 0) != pdTRUE)) {
+        ok = false;
+        break;
+      }
+    }
+    this->spdif_encoder_->set_preload_mode(false);
+    this->spdif_encoder_->reset();  // Clean encoder state for the main loop
+    return ok;
+  };
+
+  if (successful_setup) {
+    successful_setup = preload_silence();
+  }
+
+  if (successful_setup) {
+    // Register the callback before enabling so the first transmitted block generates a queued event.
+    xQueueReset(this->i2s_event_queue_);
+    const i2s_event_callbacks_t callbacks = {.on_sent = i2s_on_sent_cb};
+    i2s_channel_register_event_callback(this->tx_handle_, &callbacks, this);
+    successful_setup = i2s_channel_enable(this->tx_handle_) == ESP_OK;
   }
 
   if (!successful_setup) {
     xEventGroupSetBits(this->event_group_, SpeakerEventGroupBits::ERR_ESP_NO_MEM);
   } else {
-    // Preload DMA buffers with SPDIF-encoded silence before enabling the channel.
-    // This ensures the first data transmitted is valid SPDIF (not raw zeros from
-    // auto_clear) and prevents phantom DMA events before real audio is available.
-    // Each preloaded block pushes a 0-real-frame record so that the corresponding
-    // on_sent events drain in lockstep without crediting any audio frames.
-    this->spdif_encoder_->set_preload_mode(true);
-    for (size_t i = 0; i < SPDIF_DMA_BUFFERS_COUNT; i++) {
-      // i2s_channel_preload_data is non-blocking (returns immediately when the preload buffer fills), so no wait.
-      esp_err_t preload_err = this->spdif_encoder_->flush_with_silence(0);
-      if (preload_err != ESP_OK) {
-        break;  // DMA preload buffer full or error
-      }
-      const uint32_t silence_record = 0;
-      xQueueSendToBack(this->write_records_queue_, &silence_record, 0);
-    }
-    this->spdif_encoder_->set_preload_mode(false);
-    this->spdif_encoder_->reset();  // Clean encoder state for the main loop
-
-    // Now register the callback and enable the channel
-    xQueueReset(this->i2s_event_queue_);
-    const i2s_event_callbacks_t callbacks = {.on_sent = i2s_on_sent_cb};
-    i2s_channel_register_event_callback(this->tx_handle_, &callbacks, this);
-    i2s_channel_enable(this->tx_handle_);
-
     // Always-fill model: each iteration produces exactly one SPDIF block (= one DMA buffer).
     // We drain real PCM up to one block from the ring buffer and silence-pad any remainder.
     // Blocking writes pace the loop at the DMA consumption rate. This mirrors the standard
@@ -210,24 +224,22 @@ void I2SAudioSpeakerSPDIF::run_speaker_task() {
     uint32_t spdif_pending_frames = 0;
     int64_t spdif_pending_timestamp = 0;
     uint32_t spdif_dma_event_count = 0;
+    // Queued blocks with real audio not yet played
+    uint32_t pending_real_blocks = 0;
+    bool resync_needed = false;
+    // Real frames consumed from the ring buffer that never reached a write record
+    uint32_t unrecorded_frames = 0;
 
     xEventGroupSetBits(this->event_group_, SpeakerEventGroupBits::TASK_RUNNING);
 
     // SPDIF continuous mode: loop runs indefinitely, outputting silence when no audio data
     // to keep the receiver synced. Exits only via break (stream info change, silence timeout,
-    // lockstep desync, dropped event, or partial-write failure).
+    // or a failed lockstep resync).
     while (true) {
       uint32_t event_group_bits = xEventGroupGetBits(this->event_group_);
 
       if (event_group_bits & SpeakerEventGroupBits::COMMAND_STOP) {
         xEventGroupClearBits(this->event_group_, SpeakerEventGroupBits::COMMAND_STOP);
-        // The ISR pairs COMMAND_STOP with ERR_DROPPED_EVENT when it has to discard a completion
-        // event; that desyncs the lockstep queues permanently and the only safe recovery is a full
-        // task restart.
-        if (event_group_bits & SpeakerEventGroupBits::ERR_DROPPED_EVENT) {
-          ESP_LOGV(TAG, "Exiting: ISR dropped event, restarting to recover lockstep");
-          break;
-        }
         // User-initiated stop. In SPDIF continuous mode, transition to silence output rather
         // than tearing the task down.
         this->spdif_silence_start_ = millis();
@@ -236,6 +248,7 @@ void I2SAudioSpeakerSPDIF::run_speaker_task() {
       if (event_group_bits & SpeakerEventGroupBits::COMMAND_STOP_GRACEFULLY) {
         // SPDIF continuous mode never tears the channel down on graceful stop. Clear the flag and
         // let the audio simply drain through the always-fill loop into the silence-timeout path.
+        // The speaker keeps running, so it reports IDLE once drained, like a drain().
         xEventGroupClearBits(this->event_group_, SpeakerEventGroupBits::COMMAND_STOP_GRACEFULLY);
       }
 
@@ -244,19 +257,47 @@ void I2SAudioSpeakerSPDIF::run_speaker_task() {
         break;
       }
 
+      if (this->take_lockstep_error_()) {
+        resync_needed = true;
+      }
+      if (resync_needed) {
+        // Rebuild the lockstep in place. Frames held back by decimation are credited too, since their
+        // blocks are discarded with the rest of the DMA contents.
+        this->spdif_encoder_->reset();
+        const uint32_t credited_frames = unrecorded_frames + spdif_pending_frames;
+        const bool resynced = this->resync_lockstep_(credited_frames, preload_silence);
+        unrecorded_frames = 0;
+        spdif_pending_frames = 0;
+        spdif_dma_event_count = 0;
+        pending_real_blocks = 0;
+        resync_needed = false;
+        if (credited_frames > 0) {
+          // Real audio was dropped, so the silence timer's start no longer reflects the stream
+          this->spdif_silence_start_ = 0;
+        }
+        if (!resynced) {
+          ESP_LOGE(TAG, "DMA lockstep resync failed, restarting speaker task");
+          break;
+        }
+      }
+
       // Drain ISR completion events, popping a matching record for each.
       int64_t write_timestamp;
       bool lockstep_broken = false;
-      while (xQueueReceive(this->i2s_event_queue_, &write_timestamp, 0)) {
+      // Records leave before their events, so the ISR's depth check can only err towards a false alarm
+      while (xQueuePeek(this->i2s_event_queue_, &write_timestamp, 0)) {
         // Lockstep: pop the matching record (real audio frames packed into this DMA block).
         // Records are pushed by the task right after each successful block commit, so the FIFO
         // order matches DMA completion order. Empty records queue here means lockstep broke.
         uint32_t real_frames = 0;
         if (xQueueReceive(this->write_records_queue_, &real_frames, 0) != pdTRUE) {
-          ESP_LOGV(TAG, "Event without matching write record");
-          xEventGroupSetBits(this->event_group_, SpeakerEventGroupBits::ERR_LOCKSTEP_DESYNC);
+          ESP_LOGE(TAG, "Event without matching write record, resyncing DMA lockstep");
           lockstep_broken = true;
           break;
+        }
+        xQueueReceive(this->i2s_event_queue_, &write_timestamp, 0);
+        if (real_frames > 0) {
+          pending_real_blocks--;
         }
 
         // Per-block timestamp adjustment: shift back by the silence-padding portion of the block
@@ -278,8 +319,8 @@ void I2SAudioSpeakerSPDIF::run_speaker_task() {
         bool decimation_reached = (spdif_dma_event_count >= SPDIF_DMA_EVENTS_PER_CALLBACK);
         // Partial blocks mark an end-of-stream boundary (silence-padded tail). Fire immediately
         // so the back-shifted timestamp isn't overwritten by a later full audio block landing
-        // in the same decimation window.
-        bool partial_flush = (real_frames > 0 && real_frames < SPDIF_BLOCK_SAMPLES);
+        // in the same decimation window. The last block with real audio also flushes, before going idle.
+        bool partial_flush = (real_frames > 0 && ((real_frames < SPDIF_BLOCK_SAMPLES) || (pending_real_blocks == 0)));
 
         if (decimation_reached || partial_flush) {
           if (spdif_pending_frames > 0) {
@@ -290,8 +331,8 @@ void I2SAudioSpeakerSPDIF::run_speaker_task() {
         }
       }
       if (lockstep_broken) {
-        ESP_LOGV(TAG, "Exiting: lockstep desync, restarting task");
-        break;
+        resync_needed = true;
+        continue;
       }
 
       // Always-fill: produce exactly one SPDIF block this iteration. The blocking encoder write
@@ -300,10 +341,12 @@ void I2SAudioSpeakerSPDIF::run_speaker_task() {
       bool block_committed = false;
       bool partial_write_failure = false;
 
-      if (!this->pause_state_) {
+      const bool idle = this->leave_idle_if_needed_(event_group_bits, *audio_source);
+
+      if (!this->pause_state_ && !idle) {
         while (real_frames_in_block < SPDIF_BLOCK_SAMPLES) {
           if (audio_source->available() == 0) {
-            size_t bytes_read = audio_source->fill(read_timeout_ticks, false);
+            size_t bytes_read = audio_source->fill(read_timeout_ticks);
             if (bytes_read == 0) {
               break;  // No upstream data within the read budget; silence-pad the remainder.
             }
@@ -322,9 +365,8 @@ void I2SAudioSpeakerSPDIF::run_speaker_task() {
                                                       &blocks_sent, &pcm_consumed);
           if (err != ESP_OK) {
             // A failed (or timed-out) send leaves an unsent block in the encoder's stitch buffer;
-            // resuming would credit the next iteration's bytes against an old block. Bail and
-            // let loop() restart the task with a clean encoder.
-            xEventGroupSetBits(this->event_group_, SpeakerEventGroupBits::ERR_PARTIAL_WRITE);
+            // resuming would credit the next iteration's bytes against an old block.
+            ESP_LOGE(TAG, "SPDIF block send failed, resyncing DMA lockstep");
             partial_write_failure = true;
             break;
           }
@@ -341,7 +383,9 @@ void I2SAudioSpeakerSPDIF::run_speaker_task() {
       }
 
       if (partial_write_failure) {
-        break;
+        unrecorded_frames += real_frames_in_block;
+        resync_needed = true;
+        continue;
       }
 
       if (!block_committed) {
@@ -349,16 +393,27 @@ void I2SAudioSpeakerSPDIF::run_speaker_task() {
         // or emit a full silence block if the encoder is empty.
         esp_err_t err = this->spdif_encoder_->flush_with_silence(write_timeout_ticks);
         if (err != ESP_OK) {
-          xEventGroupSetBits(this->event_group_, SpeakerEventGroupBits::ERR_PARTIAL_WRITE);
-          break;
+          ESP_LOGE(TAG, "SPDIF block send failed, resyncing DMA lockstep");
+          unrecorded_frames += real_frames_in_block;
+          resync_needed = true;
+          continue;
         }
       }
 
       // One block committed to DMA; push exactly one record carrying its real-audio frame count.
       // Failure here means the records queue is full, which violates the lockstep invariant.
       if (xQueueSendToBack(this->write_records_queue_, &real_frames_in_block, 0) != pdTRUE) {
-        xEventGroupSetBits(this->event_group_, SpeakerEventGroupBits::ERR_LOCKSTEP_DESYNC);
-        break;
+        ESP_LOGE(TAG, "Write records queue full, resyncing DMA lockstep");
+        unrecorded_frames += real_frames_in_block;
+        resync_needed = true;
+        continue;
+      }
+      if (real_frames_in_block > 0) {
+        pending_real_blocks++;
+      }
+
+      if (!idle) {
+        this->enter_idle_if_drained_(pending_real_blocks, *audio_source);
       }
 
       // Silence-timeout tracking and graceful-stop reset.
@@ -384,6 +439,7 @@ void I2SAudioSpeakerSPDIF::run_speaker_task() {
     }
   }
 
+  xEventGroupClearBits(this->event_group_, SpeakerEventGroupBits::TASK_IDLE);
   xEventGroupSetBits(this->event_group_, SpeakerEventGroupBits::TASK_STOPPING);
 
   // Reset SPDIF encoder state to prevent stale state on next start
@@ -431,14 +487,6 @@ esp_err_t I2SAudioSpeakerSPDIF::start_i2s_driver(audio::AudioStreamInfo &audio_s
     return ESP_ERR_INVALID_STATE;
   }
 
-  i2s_clock_src_t clk_src = I2S_CLK_SRC_DEFAULT;
-
-#if SOC_CLK_APLL_SUPPORTED
-  if (this->use_apll_) {
-    clk_src = i2s_clock_src_t::I2S_CLK_SRC_APLL;
-  }
-#endif  // SOC_CLK_APLL_SUPPORTED
-
   // SPDIF mode: fixed configuration for BMC encoding
   // For new driver, dma_frame_num is in I2S frames (8 bytes each for 32-bit stereo)
   uint32_t dma_buffer_length = SPDIF_BLOCK_I2S_FRAMES;  // One SPDIF block = 384 I2S frames = 3072 bytes
@@ -460,7 +508,7 @@ esp_err_t I2SAudioSpeakerSPDIF::start_i2s_driver(audio::AudioStreamInfo &audio_s
   // SPDIF: double sample rate for BMC, 32-bit stereo, only data pin needed
   i2s_std_clk_config_t clk_cfg = {
       .sample_rate_hz = this->sample_rate_ * 2,
-      .clk_src = clk_src,
+      .clk_src = this->get_clock_source_(),
       .mclk_multiple = this->mclk_multiple_,
   };
 

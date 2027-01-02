@@ -4,7 +4,7 @@
 
 namespace esphome::ssd1351_spi {
 
-static const char *const TAG = "ssd1351_spi";
+ESPHOME_LOG_TAG(TAG, "ssd1351_spi");
 
 void SPISSD1351::setup() {
   this->spi_setup();
@@ -21,7 +21,7 @@ void SPISSD1351::dump_config() {
   ESP_LOGCONFIG(TAG,
                 "  Model: %s\n"
                 "  Initial Brightness: %.2f",
-                this->model_str_(), this->brightness_);
+                LOG_STR_ARG(this->model_str_()), this->brightness_);
   LOG_PIN("  CS Pin: ", this->cs_);
   LOG_PIN("  DC Pin: ", this->dc_pin_);
   LOG_PIN("  Reset Pin: ", this->reset_pin_);

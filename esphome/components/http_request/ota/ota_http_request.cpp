@@ -4,6 +4,7 @@
 
 #include "esphome/core/application.h"
 #include "esphome/core/defines.h"
+#include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 
 #include "esphome/components/md5/md5.h"
@@ -11,46 +12,81 @@
 
 namespace esphome::http_request {
 
-static const char *const TAG = "http_request.ota";
+ESPHOME_LOG_TAG(TAG, "http_request.ota");
 
 void OtaHttpRequestComponent::dump_config() { ESP_LOGCONFIG(TAG, "Over-The-Air updates via HTTP request"); };
 
+OtaHttpRequestComponent::Request &OtaHttpRequestComponent::get_request_() {
+  if (this->request_ == nullptr)
+    this->request_ = make_unique<Request>();
+  return *this->request_;
+}
+
 void OtaHttpRequestComponent::set_md5_url(const std::string &url) {
   if (!this->validate_url_(url)) {
-    this->md5_url_.clear();  // URL was not valid; prevent flashing until it is
+    if (this->request_ != nullptr)
+      this->request_->md5_url.clear();  // URL was not valid; prevent flashing until it is
     return;
   }
-  this->md5_url_ = url;
-  this->md5_expected_.clear();  // to be retrieved later
+  Request &request = this->get_request_();
+  request.md5_url = url;
+  request.md5_expected.clear();  // to be retrieved later
 }
 
 void OtaHttpRequestComponent::set_url(const std::string &url) {
   if (!this->validate_url_(url)) {
-    this->url_.clear();  // URL was not valid; prevent flashing until it is
+    if (this->request_ != nullptr)
+      this->request_->url.clear();  // URL was not valid; prevent flashing until it is
     return;
   }
-  this->url_ = url;
+  this->get_request_().url = url;
 }
 
+#ifdef USE_OTA_DELTA
+void OtaHttpRequestComponent::flash(const std::string &delta_url, const std::string &delta_md5) {
+#else
 void OtaHttpRequestComponent::flash() {
-  if (this->url_.empty()) {
+#endif
+#ifdef USE_OTA_STATE_LISTENER
+  const bool started = std::exchange(this->started_, false);
+#endif
+  if (this->request_ == nullptr || this->request_->url.empty()) {
     ESP_LOGE(TAG, "URL not set; cannot start update");
+#ifdef USE_OTA_STATE_LISTENER
+    if (started)
+      this->abort_flash(OTA_BAD_URL);  // begin_flash() stopped the listeners
+#endif
     return;
   }
 
   ESP_LOGI(TAG, "Starting update");
 #ifdef USE_OTA_STATE_LISTENER
-  this->notify_state_(ota::OTA_STARTED, 0.0f, 0);
+  if (!started)
+    this->notify_state_(ota::OTA_STARTED, 0.0f, 0);
 #endif
 
+#ifdef USE_OTA_DELTA
+  uint8_t ota_status = ota::OTA_RESPONSE_ERROR_UNKNOWN;
+  if (!delta_url.empty() && this->validate_url_(delta_url)) {
+    ota_status = this->do_ota_(&delta_url, &delta_md5);
+    // A refusal comes after the rebuilt image matched the full image's MD5, so the full image would be refused too
+    if (ota_status != ota::OTA_RESPONSE_OK && ota_status != ota::OTA_RESPONSE_ERROR_SIGNATURE_INVALID &&
+        ota_status != ota::OTA_RESPONSE_ERROR_VERSION_DOWNGRADE) {
+      ESP_LOGW(TAG, "Delta update failed (%u): downloading the full image", ota_status);
+      ota_status = this->do_ota_();
+    }
+  } else {
+    ota_status = this->do_ota_();
+  }
+#else
   auto ota_status = this->do_ota_();
+#endif
 
   switch (ota_status) {
     case ota::OTA_RESPONSE_OK:
 #ifdef USE_OTA_STATE_LISTENER
       this->notify_state_(ota::OTA_COMPLETED, 100.0f, ota_status);
 #endif
-      delay(10);
       App.safe_reboot();
       break;
 
@@ -58,8 +94,8 @@ void OtaHttpRequestComponent::flash() {
 #ifdef USE_OTA_STATE_LISTENER
       this->notify_state_(ota::OTA_ERROR, 0.0f, ota_status);
 #endif
-      this->md5_computed_.clear();  // will be reset at next attempt
-      this->md5_expected_.clear();  // will be reset at next attempt
+      this->request_->md5_computed.clear();  // will be reset at next attempt
+      this->request_->md5_expected.clear();  // will be reset at next attempt
       break;
   }
 }
@@ -74,29 +110,51 @@ void OtaHttpRequestComponent::cleanup_(ota::OTABackendPtr backend, const std::sh
   container->end();
 };
 
+#ifdef USE_OTA_DELTA
+uint8_t OtaHttpRequestComponent::do_ota_(const std::string *delta_url, const std::string *delta_md5) {
+#else
 uint8_t OtaHttpRequestComponent::do_ota_() {
+#endif
   uint8_t buf[OtaHttpRequestComponent::HTTP_RECV_BUFFER + 1];
-  uint32_t last_progress = 0;
+  static constexpr uint32_t PROGRESS_LOG_INTERVAL_MS = 1000;
+  RateLimiter<PROGRESS_LOG_INTERVAL_MS> progress_log;
   uint32_t update_start_time = millis();
   md5::MD5Digest md5_receive;
   char md5_receive_str[33];
 
-  if (this->md5_expected_.empty() && !this->http_get_md5_()) {
+  if (this->request_->md5_expected.empty() && !this->http_get_md5_()) {
     return OTA_MD5_INVALID;
   }
 
-  ESP_LOGD(TAG, "MD5 expected: %s", this->md5_expected_.c_str());
+  ESP_LOGD(TAG, "MD5 expected: %s", this->request_->md5_expected.c_str());
 
-  auto url_with_auth = this->get_url_with_auth_(this->url_);
+#ifdef USE_OTA_DELTA
+  const bool delta = delta_url != nullptr;
+  const std::string &url = delta ? *delta_url : this->request_->url;
+  const std::string &download_md5 = delta ? *delta_md5 : this->request_->md5_expected;
+  if (delta && (download_md5.size() != MD5_SIZE || this->request_->md5_expected.size() != MD5_SIZE)) {
+    return OTA_MD5_INVALID;
+  }
+  // The stored credentials go only to the full image's own origin
+  auto url_with_auth = !delta || same_origin(url, this->request_->url) ? this->get_url_with_auth_(url) : url;
+#else
+  auto url_with_auth = this->get_url_with_auth_(this->request_->url);
+#endif
   if (url_with_auth.empty()) {
     return OTA_BAD_URL;
   }
   ESP_LOGVV(TAG, "url_with_auth: %s", url_with_auth.c_str());
-  ESP_LOGI(TAG, "Connecting to: %s", this->url_.c_str());
+#ifdef USE_OTA_DELTA
+  ESP_LOGI(TAG, "Connecting to: %s%s", url.c_str(), delta ? LOG_STR_LITERAL(" (patch)") : LOG_STR_LITERAL(""));
+#else
+  ESP_LOGI(TAG, "Connecting to: %s", this->request_->url.c_str());
+#endif
 
   auto container = this->parent_->get(url_with_auth);
 
   if (container == nullptr || container->status_code != HTTP_STATUS_OK) {
+    if (container != nullptr)
+      container->end();
     return OTA_CONNECTION_ERROR;
   }
 
@@ -104,7 +162,12 @@ uint8_t OtaHttpRequestComponent::do_ota_() {
   md5_receive.init();
   ESP_LOGV(TAG, "MD5Digest initialized, OTA backend begin");
   auto backend = ota::make_ota_backend();
+#ifdef USE_OTA_DELTA
+  auto error_code =
+      backend->begin(container->content_length, delta ? ota::OTA_TYPE_UPDATE_APP_DELTA : ota::OTA_TYPE_UPDATE_APP);
+#else
   auto error_code = backend->begin(container->content_length);
+#endif
   if (error_code != ota::OTA_RESPONSE_OK) {
     ESP_LOGW(TAG, "backend->begin error: %d", error_code);
     // Nothing to abort: begin() failed, so no OTA handle was opened
@@ -163,9 +226,7 @@ uint8_t OtaHttpRequestComponent::do_ota_() {
       }
     }
 
-    uint32_t now = millis();
-    if ((now - last_progress > 1000) or (container->get_bytes_read() == container->content_length)) {
-      last_progress = now;
+    if (progress_log.allow(millis()) || container->get_bytes_read() == container->content_length) {
       float percentage = container->get_bytes_read() * 100.0f / container->content_length;
       ESP_LOGD(TAG, "Progress: %0.1f%%", percentage);
 #ifdef USE_OTA_STATE_LISTENER
@@ -179,13 +240,21 @@ uint8_t OtaHttpRequestComponent::do_ota_() {
   // verify MD5 is as expected and act accordingly
   md5_receive.calculate();
   md5_receive.get_hex(md5_receive_str);
-  this->md5_computed_ = md5_receive_str;
-  if (strncmp(this->md5_computed_.c_str(), this->md5_expected_.c_str(), MD5_SIZE) != 0) {
-    ESP_LOGE(TAG, "MD5 computed: %s - Aborting due to MD5 mismatch", this->md5_computed_.c_str());
+  this->request_->md5_computed = md5_receive_str;
+#ifdef USE_OTA_DELTA
+  if (strncmp(this->request_->md5_computed.c_str(), download_md5.c_str(), MD5_SIZE) != 0) {
+#else
+  if (strncmp(this->request_->md5_computed.c_str(), this->request_->md5_expected.c_str(), MD5_SIZE) != 0) {
+#endif
+    ESP_LOGE(TAG, "MD5 computed: %s - Aborting due to MD5 mismatch", this->request_->md5_computed.c_str());
     this->cleanup_(std::move(backend), container, /*abort_backend=*/true);
     return ota::OTA_RESPONSE_ERROR_MD5_MISMATCH;
   } else {
+#ifdef USE_OTA_DELTA
+    backend->set_update_md5(delta ? this->request_->md5_expected.c_str() : md5_receive_str);
+#else
     backend->set_update_md5(md5_receive_str);
+#endif
   }
 
   container->end();
@@ -201,6 +270,13 @@ uint8_t OtaHttpRequestComponent::do_ota_() {
     this->cleanup_(std::move(backend), container, /*abort_backend=*/true);
     return error_code;
   }
+
+#ifdef USE_OTA_DELTA
+  // end() verified the rebuilt image, so on_end sees its MD5, not the patch's
+  if (delta) {
+    this->request_->md5_computed = this->request_->md5_expected;
+  }
+#endif
 
   ESP_LOGI(TAG, "Update complete");
   return ota::OTA_RESPONSE_OK;
@@ -223,11 +299,15 @@ static std::string url_encode(const std::string &str) {
   return result;
 }
 
-void OtaHttpRequestComponent::set_password(const std::string &password) { this->password_ = url_encode(password); }
-void OtaHttpRequestComponent::set_username(const std::string &username) { this->username_ = url_encode(username); }
+void OtaHttpRequestComponent::set_password(const std::string &password) {
+  this->get_request_().password = url_encode(password);
+}
+void OtaHttpRequestComponent::set_username(const std::string &username) {
+  this->get_request_().username = url_encode(username);
+}
 
 std::string OtaHttpRequestComponent::get_url_with_auth_(const std::string &url) {
-  if (this->username_.empty() || this->password_.empty()) {
+  if (this->request_->username.empty() || this->request_->password.empty()) {
     return url;
   }
 
@@ -240,23 +320,23 @@ std::string OtaHttpRequestComponent::get_url_with_auth_(const std::string &url) 
   ESP_LOGD(TAG, "Using basic HTTP authentication");
 
   start_char += 3;  // skip '://' characters
-  auto url_with_auth =
-      url.substr(0, start_char) + this->username_ + ":" + this->password_ + "@" + url.substr(start_char);
+  auto url_with_auth = url.substr(0, start_char) + this->request_->username + ":" + this->request_->password + "@" +
+                       url.substr(start_char);
   return url_with_auth;
 }
 
 bool OtaHttpRequestComponent::http_get_md5_() {
-  if (this->md5_url_.empty()) {
+  if (this->request_->md5_url.empty()) {
     return false;
   }
 
-  auto url_with_auth = this->get_url_with_auth_(this->md5_url_);
+  auto url_with_auth = this->get_url_with_auth_(this->request_->md5_url);
   if (url_with_auth.empty()) {
     return false;
   }
 
   ESP_LOGVV(TAG, "url_with_auth: %s", url_with_auth.c_str());
-  ESP_LOGI(TAG, "Connecting to: %s", this->md5_url_.c_str());
+  ESP_LOGI(TAG, "Connecting to: %s", this->request_->md5_url.c_str());
   auto container = this->parent_->get(url_with_auth);
   if (container == nullptr) {
     ESP_LOGE(TAG, "Failed to connect to MD5 URL");
@@ -273,8 +353,8 @@ bool OtaHttpRequestComponent::http_get_md5_() {
     return false;
   }
 
-  this->md5_expected_.resize(MD5_SIZE);
-  auto result = http_read_fully(container.get(), (uint8_t *) this->md5_expected_.data(), MD5_SIZE, MD5_SIZE,
+  this->request_->md5_expected.resize(MD5_SIZE);
+  auto result = http_read_fully(container.get(), (uint8_t *) this->request_->md5_expected.data(), MD5_SIZE, MD5_SIZE,
                                 this->parent_->get_timeout());
   container->end();
 

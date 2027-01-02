@@ -4,13 +4,16 @@
 
 #include "preprocessor_settings.h"
 #include "streaming_model.h"
+#ifdef USE_MICRO_WAKE_WORD_PLAYBACK
+#include "playback_detection.h"
+#endif
 
 #include "esphome/components/microphone/microphone_source.h"
 #include "esphome/components/ring_buffer/ring_buffer.h"
 
-#include "esphome/core/automation.h"
 #include "esphome/core/component.h"
 #include "esphome/core/defines.h"
+#include "esphome/core/helpers.h"
 #include "esphome/core/static_task.h"
 
 #ifdef USE_OTA_STATE_LISTENER
@@ -19,10 +22,22 @@
 
 #include <freertos/event_groups.h>
 
+#include <atomic>
+
 #include <frontend.h>
 #include <frontend_util.h>
 
 namespace esphome::micro_wake_word {
+
+static constexpr uint16_t DEFAULT_RING_BUFFER_DURATION_MS = 120;
+
+#ifdef USE_MICRO_WAKE_WORD_PLAYBACK
+static constexpr uint32_t AUDIO_SAMPLE_RATE = 16000;
+// 10 ms of audio
+static constexpr size_t PLAYBACK_BLOCK_FRAMES = AUDIO_SAMPLE_RATE / 100;
+// Duration of 16 kHz samples. Exact, and avoids a 64-bit division.
+static constexpr int64_t samples_to_us(int64_t samples) { return samples * 125 / 2; }
+#endif
 
 enum State {
   STARTING,
@@ -47,12 +62,18 @@ class MicroWakeWord final : public Component
   void on_ota_global_state(ota::OTAState state, float progress, uint8_t error, ota::OTAComponent *comp) override;
 #endif
 
+#ifdef USE_MICRO_WAKE_WORD_PLAYBACK
+  void set_playback_rejection(microphone::MicrophoneSource *source, WakeWordModel *target, WakeWordModel *reference,
+                              uint32_t window_ms);
+#endif
   void start();
   void stop();
 
   bool is_running() const { return this->state_ != State::STOPPED; }
 
   void set_features_step_size(uint8_t step_size) { this->features_step_size_ = step_size; }
+
+  void set_ring_buffer_duration_ms(uint16_t duration_ms) { this->ring_buffer_duration_ms_ = duration_ms; }
 
   void set_microphone_source(microphone::MicrophoneSource *microphone_source) {
     this->microphone_source_ = microphone_source;
@@ -62,7 +83,15 @@ class MicroWakeWord final : public Component
 
   void set_task_stack_in_psram(bool task_stack_in_psram) { this->task_stack_in_psram_ = task_stack_in_psram; }
 
-  Trigger<std::string> *get_wake_word_detected_trigger() { return &this->wake_word_detected_trigger_; }
+#ifdef USE_MICRO_WAKE_WORD_DETECTED_TRIGGER
+  /// Sets the on_wake_word_detected automation, run after the callbacks
+  void set_on_wake_word_detected(void (*callback)(const DetectionEvent &)) { this->on_wake_word_detected_ = callback; }
+#endif
+
+  /// The event's string pointers are only valid during the call.
+  template<typename F> void add_on_wake_word_detected_callback(F &&callback) {
+    this->wake_word_detected_callback_.add(std::forward<F>(callback));
+  }
 
   void add_wake_word_model(WakeWordModel *model);
 
@@ -93,11 +122,19 @@ class MicroWakeWord final : public Component
   uint8_t get_features_step_size() const { return this->features_step_size_; }
 
 #ifdef USE_MICRO_WAKE_WORD_VAD
-  void add_vad_model(const uint8_t *model_start, uint8_t probability_cutoff, size_t sliding_window_size,
-                     size_t tensor_arena_size);
+  void add_vad_model(const uint8_t *model_start, size_t model_size, uint8_t probability_cutoff,
+                     size_t sliding_window_size, size_t tensor_arena_size);
 
   // Intended for the voice assistant component to fetch VAD status
   bool get_vad_state() { return this->vad_state_; }
+
+  void set_vad_enabled(bool enabled) {
+    if (enabled) {
+      this->vad_model_->enable();
+    } else {
+      this->vad_model_->disable();
+    }
+  }
 #endif
 
   // Intended for the voice assistant component to access which wake words are available
@@ -106,7 +143,10 @@ class MicroWakeWord final : public Component
 
  protected:
   microphone::MicrophoneSource *microphone_source_{nullptr};
-  Trigger<std::string> wake_word_detected_trigger_;
+#ifdef USE_MICRO_WAKE_WORD_DETECTED_TRIGGER
+  void (*on_wake_word_detected_)(const DetectionEvent &){nullptr};
+#endif
+  LazyCallbackManager<void(const DetectionEvent &)> wake_word_detected_callback_;
   State state_{State::STOPPED};
 
   std::weak_ptr<ring_buffer::RingBuffer> ring_buffer_;
@@ -118,14 +158,15 @@ class MicroWakeWord final : public Component
   bool vad_state_{false};
 #endif
 
-  bool pending_start_{false};
-  bool pending_stop_{false};
+  // The last start() or stop() request; loop() moves the state toward it
+  bool want_running_{false};
 
   bool stop_after_detection_;
 
   bool task_stack_in_psram_{false};
 
   uint8_t features_step_size_;
+  uint16_t ring_buffer_duration_ms_{DEFAULT_RING_BUFFER_DURATION_MS};  // at most a second, see the schema
 
   // Audio frontend handles generating spectrogram features
   struct FrontendConfig frontend_config_;
@@ -138,6 +179,48 @@ class MicroWakeWord final : public Component
   QueueHandle_t detection_queue_;
 
   StaticTask inference_task_;
+#ifdef USE_MICRO_WAKE_WORD_PLAYBACK
+  struct PlaybackBlock {
+    int16_t samples[PLAYBACK_BLOCK_FRAMES];
+    uint32_t time_ms;
+    uint32_t sequence;
+  };
+  void receive_playback_(const microphone::AudioCapture &capture);
+  void process_playback_(uint32_t microphone_ms);
+  void stop_playback_();
+  void reset_playback_frontend_();
+  bool playback_enabled_() const { return this->playback_queue_ != nullptr && this->playback_target_->is_enabled(); }
+  Mutex capture_mutex_;
+  int64_t microphone_end_us_{};
+  uint32_t microphone_ms_{};
+  microphone::MicrophoneSource *playback_source_{};
+  WakeWordModel *playback_target_{};
+  WakeWordModel *playback_model_{};
+  static constexpr size_t PLAYBACK_QUEUE_LENGTH = 8;
+  RAMUniquePtr<uint8_t[]> playback_storage_;
+  StaticQueue_t playback_queue_buffer_;
+  QueueHandle_t playback_queue_{};
+  FrontendState playback_frontend_{};
+  // Only the reference microphone callback writes the partial block.
+  PlaybackBlock playback_block_{};
+  size_t playback_fill_{};
+  // Only the inference task uses this block. It is too large for the stack of that task.
+  PlaybackBlock inference_block_{};
+  int64_t next_capture_us_{};
+  uint32_t next_sequence_{};
+  uint32_t matched_ms_{};
+  uint32_t playback_window_ms_{};
+  PlaybackDetection playback_detection_;
+  // End of the newest reference block received, queued or skipped as silence.
+  std::atomic<uint32_t> playback_received_ms_{};
+  std::atomic<uint32_t> playback_dropped_{};
+  uint8_t silent_blocks_{};
+  bool playback_matched_{};
+  bool playback_above_{};
+  bool playback_failed_{};
+  // Whether the reference has caught up with the microphone, so a target detection can be decided.
+  bool playback_current_{};
+#endif
 
   static void inference_task(void *params);
 
@@ -163,7 +246,7 @@ class MicroWakeWord final : public Component
   /// @param features_buffer (int8_t *) Buffer to store the generated feature, valid only when the return value is true
   /// @param processed_samples (size_t *) Set to the number of samples consumed from the input buffer
   /// @return True if a new feature was generated; false if more samples are required
-  bool generate_features_(const int16_t *audio_buffer, size_t samples_available,
+  bool generate_features_(FrontendState &frontend, const int16_t *audio_buffer, size_t samples_available,
                           int8_t features_buffer[PREPROCESSOR_FEATURE_SIZE], size_t *processed_samples);
 
   /// @brief Processes any new probabilities for each model. If any wake word is detected, it will send a DetectionEvent

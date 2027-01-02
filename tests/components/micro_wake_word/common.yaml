@@ -13,8 +13,11 @@ microphone:
 micro_wake_word:
   microphone: echo_microphone
   task_stack_in_psram: true
+  vad:
   on_wake_word_detected:
-    - logger.log: "Wake word detected"
+    - logger.log:
+        format: "Wake word detected: %s"
+        args: [wake_word.c_str()]
     - micro_wake_word.stop:
     - if:
         condition:

@@ -7,10 +7,9 @@
 namespace esphome::bmp085 {
 
 class BMP085Component final : public PollingComponent, public i2c::I2CDevice {
- public:
-  void set_temperature(sensor::Sensor *temperature) { temperature_ = temperature; }
-  void set_pressure(sensor::Sensor *pressure) { pressure_ = pressure; }
+  SUB_SENSORS((temperature, "Temperature"), (pressure, "Pressure"))
 
+ public:
   /// Schedule temperature+pressure readings.
   void update() override;
   /// Setup the sensor and test for a connection.
@@ -33,8 +32,6 @@ class BMP085Component final : public PollingComponent, public i2c::I2CDevice {
 
   bool set_mode_(uint8_t mode);
 
-  sensor::Sensor *temperature_{nullptr};
-  sensor::Sensor *pressure_{nullptr};
   CalibrationData calibration_;
 };
 

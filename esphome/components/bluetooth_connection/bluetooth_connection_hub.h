@@ -22,8 +22,8 @@ class BluetoothProxy;
 
 namespace esphome::bluetooth_connection {
 
-using ClientState = ble_device_base::ClientState;
-using ConnectionType = ble_device_base::ConnectionType;
+using ble_device_base::ClientState;
+using ble_device_base::ConnectionType;
 
 /// A refused GATT reply owed to the current subscriber. Payload-free only:
 /// these rebuild from address + handle + error, so a retry costs no buffered
@@ -37,6 +37,9 @@ enum class PendingAck : uint8_t {
 
 class BluetoothConnection final : public ble_device_base::GattClientListener {
  public:
+  // User provided, not "= default": `new(p) BluetoothConnection()` would zero-fill .bss that is already zero.
+  BluetoothConnection() {}
+
   /// Wire the platform backend. Called from codegen before setup.
   void set_backend(ble_device_base::BLEGattConnection *backend) {
     this->backend_ = backend;
@@ -65,9 +68,11 @@ class BluetoothConnection final : public ble_device_base::GattClientListener {
   void disconnect();
   /// A connect request racing a scheduled teardown: true when the backend
   /// had not started closing - the in-flight open resumes and reports
-  /// connected. False once the teardown owns the link.
-  bool cancel_teardown() {
-    if (this->state_ == ClientState::DISCONNECTING && this->backend_->cancel_gatt_disconnect()) {
+  /// connected. False once the teardown owns the link, or when the request
+  /// wants another cache mode (the open was set up for the old one).
+  bool cancel_teardown(ConnectionType ct) {
+    if (this->state_ == ClientState::DISCONNECTING && ct == this->connection_type_ &&
+        this->backend_->cancel_gatt_disconnect()) {
       this->state_ = ClientState::CONNECTING;
       return true;
     }
@@ -108,6 +113,7 @@ class BluetoothConnection final : public ble_device_base::GattClientListener {
 
   // ---- backend event listener (called directly by the backend, main loop) ----
   void on_connection_state(bool connected, uint16_t mtu, int error) override;
+  void on_link_open(bool established) override;
   void on_service_discovery_done(int error) override;
   void on_read_result(uint16_t handle, const uint8_t *data, uint16_t len, int error) override;
   void on_write_result(uint16_t handle, int error) override;
@@ -212,6 +218,7 @@ class BluetoothConnection final : public ble_device_base::GattClientListener {
   /// Advance the retry budget and abandon at the limit, without sending.
   void age_services_done_();
   void reset_connection_(conn_err_t reason);
+  void log_mode_change_(bool relaxed);
   conn_err_t check_connected_op_(const char *action, const char *type) const;
   void log_gatt_operation_error_(const char *operation, uint16_t handle, int status);
 
@@ -240,8 +247,7 @@ class BluetoothConnection final : public ble_device_base::GattClientListener {
 
   // Group 5: bit-packed tail. The first two bytes were already full, so the
   // first added bit forced a third and took the 8-aligned object 48 -> 56;
-  // the handle, error and retry counter ride in that padding. Two bitfield
-  // bits left; another byte-sized member costs 8 per slot.
+  // the handle, error and retry counter ride in that padding. No bitfield bits left.
   static_assert(static_cast<uint8_t>(ClientState::ESTABLISHED) < (1 << 3), "state_ bitfield too narrow");
   static_assert(static_cast<uint8_t>(ConnectionType::V3_WITHOUT_CACHE) < (1 << 2),
                 "connection_type_ bitfield too narrow");
@@ -265,6 +271,10 @@ class BluetoothConnection final : public ble_device_base::GattClientListener {
   bool ack_deferred_warned_ : 1 {false};
   /// Set on the first dropped notify; later drops log at verbose only.
   bool notify_drop_warned_ : 1 {false};
+  /// This MEDIUM attempt failed or its link came up; reset sends the address back to FAST unless discovery finished.
+  bool forget_relaxed_ : 1 {false};
+  /// This attempt opened with MEDIUM.
+  bool opened_relaxed_ : 1 {false};
   // Plain byte after the bitfields: takes the padding byte instead of
   // straddling pending_ack_'s storage unit and growing the object.
   static_assert(PENDING_ACK_RETRY_LIMIT <= 0xFF, "retry counter too narrow");

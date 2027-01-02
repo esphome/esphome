@@ -2,6 +2,9 @@ from esphome import automation
 import esphome.codegen as cg
 from esphome.components import audio, media_player, media_source, speaker
 from esphome.components.const import (
+    CONF_ANNOUNCEMENT_VOLUME,
+    CONF_BITRATE,
+    CONF_SOURCES,
     CONF_VOLUME_INCREMENT,
     CONF_VOLUME_INITIAL,
     CONF_VOLUME_MAX,
@@ -11,13 +14,13 @@ import esphome.config_validation as cv
 from esphome.const import (
     CONF_DELAY,
     CONF_FORMAT,
-    CONF_ID,
     CONF_NUM_CHANNELS,
+    CONF_ON_TURN_OFF,
+    CONF_ON_TURN_ON,
     CONF_SAMPLE_RATE,
     CONF_SPEAKER,
+    CONF_VOLUME,
 )
-from esphome.core import ID
-from esphome.cpp_generator import MockObj, TemplateArgsType
 from esphome.types import ConfigType
 
 AUTO_LOAD = ["audio"]
@@ -31,7 +34,6 @@ CONF_ON_MUTE = "on_mute"
 CONF_PIPELINE = "pipeline"
 CONF_ON_UNMUTE = "on_unmute"
 CONF_ON_VOLUME = "on_volume"
-CONF_SOURCES = "sources"
 
 speaker_source_ns = cg.esphome_ns.namespace("speaker_source")
 
@@ -59,10 +61,6 @@ _PIPELINE_INFO = {
     ),
 }
 
-SetPlaylistDelayAction = speaker_source_ns.class_(
-    "SetPlaylistDelayAction", automation.Action
-)
-
 
 _validate_pipeline = media_player.validate_preferred_format(
     "speaker_source media_player", CONF_SPEAKER
@@ -82,6 +80,7 @@ PIPELINE_SCHEMA = cv.Schema(
         cv.Optional(CONF_FORMAT, default="FLAC"): cv.enum(audio.AUDIO_FILE_TYPE_ENUM),
         cv.Optional(CONF_SAMPLE_RATE): cv.int_range(min=1),
         cv.Optional(CONF_NUM_CHANNELS): cv.int_range(1, 2),
+        cv.Optional(CONF_BITRATE): media_player.validate_mp3_bitrate,
     }
 )
 
@@ -129,6 +128,17 @@ def _validate_volume_settings(config: ConfigType) -> ConfigType:
     return config
 
 
+def _validate_announcement_volume(config: ConfigType) -> ConfigType:
+    # With a single pipeline, announcements and media share one playlist, so there is no idle announcement to tell apart
+    if CONF_ANNOUNCEMENT_VOLUME in config and not (
+        CONF_ANNOUNCEMENT_PIPELINE in config and CONF_MEDIA_PIPELINE in config
+    ):
+        raise cv.Invalid(
+            f"{CONF_ANNOUNCEMENT_VOLUME} requires both {CONF_ANNOUNCEMENT_PIPELINE} and {CONF_MEDIA_PIPELINE}"
+        )
+    return config
+
+
 CONFIG_SCHEMA = cv.All(
     cv.Schema(
         {
@@ -136,6 +146,7 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(CONF_VOLUME_INITIAL, default=0.5): cv.percentage,
             cv.Optional(CONF_VOLUME_MAX, default=1.0): cv.percentage,
             cv.Optional(CONF_VOLUME_MIN, default=0.0): cv.percentage,
+            cv.Optional(CONF_ANNOUNCEMENT_VOLUME): cv.percentage,
             cv.Optional(CONF_ANNOUNCEMENT_PIPELINE): PIPELINE_SCHEMA,
             cv.Optional(CONF_MEDIA_PIPELINE): PIPELINE_SCHEMA,
             cv.Optional(CONF_ON_MUTE): automation.validate_automation(single=True),
@@ -149,6 +160,7 @@ CONFIG_SCHEMA = cv.All(
     cv.has_at_least_one_key(CONF_ANNOUNCEMENT_PIPELINE, CONF_MEDIA_PIPELINE),
     _validate_no_shared_resources,
     _validate_volume_settings,
+    _validate_announcement_volume,
 )
 
 
@@ -172,14 +184,18 @@ FINAL_VALIDATE_SCHEMA = cv.All(
 
 
 async def to_code(config: ConfigType) -> None:
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
+    var = await cg.new_component(config)
     await media_player.register_media_player(var, config)
+
+    if CONF_ON_TURN_OFF in config or CONF_ON_TURN_ON in config:
+        cg.add_define("USE_SPEAKER_SOURCE_MEDIA_PLAYER_ON_OFF", True)
+        cg.add(var.set_on_off_enabled(True))
 
     cg.add(var.set_volume_increment(config[CONF_VOLUME_INCREMENT]))
     cg.add(var.set_volume_initial(config[CONF_VOLUME_INITIAL]))
     cg.add(var.set_volume_max(config[CONF_VOLUME_MAX]))
     cg.add(var.set_volume_min(config[CONF_VOLUME_MIN]))
+    cg.add_optional(var.set_announcement_volume, config.get(CONF_ANNOUNCEMENT_VOLUME))
 
     for pipeline_key, (pipeline_enum, purpose) in _PIPELINE_INFO.items():
         if pipeline_config := config.get(pipeline_key):
@@ -203,24 +219,34 @@ async def to_code(config: ConfigType) -> None:
                     )
                 )
 
-    if on_mute := config.get(CONF_ON_MUTE):
-        await automation.build_automation(
-            var.get_mute_trigger(),
+    for key, define, method, args, forwarder in (
+        (
+            CONF_ON_MUTE,
+            "USE_SPEAKER_SOURCE_MUTE_CALLBACK",
+            "add_on_mute_callback",
             [],
-            on_mute,
-        )
-    if on_unmute := config.get(CONF_ON_UNMUTE):
-        await automation.build_automation(
-            var.get_unmute_trigger(),
+            automation.TriggerOnTrueForwarder,
+        ),
+        (
+            CONF_ON_UNMUTE,
+            "USE_SPEAKER_SOURCE_MUTE_CALLBACK",
+            "add_on_mute_callback",
             [],
-            on_unmute,
-        )
-    if on_volume := config.get(CONF_ON_VOLUME):
-        await automation.build_automation(
-            var.get_volume_trigger(),
+            automation.TriggerOnFalseForwarder,
+        ),
+        (
+            CONF_ON_VOLUME,
+            "USE_SPEAKER_SOURCE_VOLUME_CALLBACK",
+            "add_on_volume_callback",
             [(cg.float_, "x")],
-            on_volume,
-        )
+            None,
+        ),
+    ):
+        if (conf := config.get(key)) is not None:
+            cg.add_define(define)
+            await automation.build_callback_automation(
+                var, method, args, conf, forwarder=forwarder
+            )
 
 
 SET_PLAYLIST_DELAY_ACTION_SCHEMA = cv.Schema(
@@ -232,25 +258,24 @@ SET_PLAYLIST_DELAY_ACTION_SCHEMA = cv.Schema(
 )
 
 
-@automation.register_action(
+automation.register_apply_action(
     "speaker_source.set_playlist_delay",
-    SetPlaylistDelayAction,
     SET_PLAYLIST_DELAY_ACTION_SCHEMA,
-    synchronous=True,
+    automation.ApplyCall(
+        "set_playlist_delay_ms({}, {})",
+        ((CONF_PIPELINE, cg.uint8), (CONF_DELAY, cg.uint32)),
+    ),
 )
-async def set_playlist_delay_action_to_code(
-    config: ConfigType,
-    action_id: ID,
-    template_arg: cg.TemplateArguments,
-    args: TemplateArgsType,
-) -> MockObj:
-    parent = await cg.get_variable(config[CONF_ID])
-    var = cg.new_Pvariable(action_id, template_arg, parent)
 
-    template_ = await cg.templatable(config[CONF_PIPELINE], args, cg.uint8)
-    cg.add(var.set_pipeline(template_))
 
-    template_ = await cg.templatable(config[CONF_DELAY], args, cg.uint32)
-    cg.add(var.set_delay(template_))
-
-    return var
+automation.register_apply_action(
+    "speaker_source.set_announcement_volume",
+    cv.maybe_simple_value(
+        {
+            cv.GenerateID(): cv.use_id(SpeakerSourceMediaPlayer),
+            cv.Required(CONF_VOLUME): cv.templatable(cv.percentage),
+        },
+        key=CONF_VOLUME,
+    ),
+    automation.ApplyField(CONF_VOLUME, "set_announcement_volume", cg.float_),
+)

@@ -1,8 +1,10 @@
 #pragma once
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <functional>
+#include <limits>
 #include <string>
 
 #include "esphome/core/defines.h"
@@ -11,6 +13,7 @@
 #include "esphome/core/log.h"
 #include "esphome/core/millis_internal.h"
 #include "esphome/core/optional.h"
+#include "esphome/core/scheduler_callback.h"
 
 // Forward declarations for friend access from codegen-generated setup()
 void setup();           // NOLINT(readability-redundant-declaration) - may be declared in Arduino.h
@@ -66,7 +69,8 @@ inline constexpr uint32_t SCHEDULER_DONT_RUN = 4294967295UL;
 /// Uses a separate NameType (NUMERIC_ID_INTERNAL) so IDs can never collide
 /// with component-level NUMERIC_ID values, even if the uint32_t values overlap.
 enum class InternalSchedulerID : uint32_t {
-  POLLING_UPDATE = 0,  // PollingComponent interval
+  STATUS_WARNING = 1,  // status_momentary_warning() without a name
+  STATUS_ERROR = 2,    // status_momentary_error() without a name
 };
 
 // Forward declaration
@@ -96,6 +100,8 @@ inline constexpr uint8_t COMPONENT_HAS_LOOP = 0x20;
 // decide whether to propagate clears to App.app_state_. Never set on a
 // Component's component_state_.
 inline constexpr uint8_t APP_STATE_SETUP_COMPLETE = 0x40;
+// Bit 7: a PollingComponent whose update() runs from the App poll deadline
+inline constexpr uint8_t COMPONENT_POLLER_ARMED = 0x80;
 
 inline constexpr uint8_t WARN_IF_BLOCKING_OVER_CS = 5U;  // 50ms in centiseconds (1cs = 10ms)
 
@@ -183,14 +189,17 @@ class Component {
    */
   virtual bool teardown() { return true; }
 
-  /** Called after teardown is complete to power down hardware.
+  /** Called last before a reboot or deep sleep to power down hardware.
    *
-   * This is called after all components have finished their teardown process,
+   * On a safe shutdown this is called after all components have finished their teardown process,
    * making it safe to power down hardware like ethernet PHY.
+   * On a forced reboot (Application::reboot()) it is called right after on_shutdown() with no
+   * teardown, so implementations must not assume teardown() has run.
    */
   virtual void on_powerdown() {}
 
-  uint8_t get_component_state() const { return this->component_state_; }
+  /// The state byte without COMPONENT_POLLER_ARMED.
+  uint8_t get_component_state() const { return static_cast<uint8_t>(this->component_state_ & ~COMPONENT_POLLER_ARMED); }
 
   /** Reset this component back to the construction state to allow setup to run again.
    *
@@ -223,6 +232,17 @@ class Component {
   void mark_failed(const LogString *message) {
     this->status_set_error(message);
     this->mark_failed();
+  }
+
+  /// Marks the component failed with `message` (default "Communication failed") unless `ok`; returns `ok`.
+  /// For any setup() check: `if (!this->setup_check(this->write_byte(...))) return;`. Inlined so the failure
+  /// branches still merge.
+  bool ESPHOME_ALWAYS_INLINE setup_check(bool ok) { return this->setup_check(ok, LOG_STR(ESP_LOG_MSG_COMM_FAIL)); }
+  bool ESPHOME_ALWAYS_INLINE setup_check(bool ok, const LogString *message) {
+    if (ok)
+      return true;
+    this->mark_failed(message);
+    return false;
   }
 
   /** Disable this component's loop. The loop() method will no longer be called.
@@ -283,6 +303,19 @@ class Component {
   void status_set_warning(const char *message);
   void status_set_warning(const LogString *message);
 
+  /// Clears the warning when `ok`, else sets it with `message` (default "Communication failed"); returns `ok`.
+  /// For the last (or only) bus step; earlier steps of a multi-step poll use status_comm_check().
+  bool status_comm_result(bool ok);
+  bool status_comm_result(bool ok, const LogString *message);
+  /// Sets the warning ("Communication failed") when not `ok` but never clears it; returns `ok`. For earlier steps of
+  /// a poll, where a clear would log a clear/set pair each time a later step fails; the last step must use
+  /// status_comm_result() so the warning clears.
+  bool status_comm_check(bool ok) {
+    if (!ok)
+      this->status_comm_check_slow_path_();
+    return ok;
+  }
+
   void status_set_error();  // Set error flag without message
   void status_set_error(const LogString *message);
 
@@ -298,23 +331,23 @@ class Component {
     this->status_clear_error_slow_path_();
   }
 
-  /** Set warning status flag and automatically clear it after a timeout.
-   *
-   * @param name Identifier for the timeout (used to cancel/replace existing timeouts with the same name).
-   *             Must be a static string literal (stored in flash/rodata), not a temporary or dynamic string.
-   *             This is NOT a message to display - use status_set_warning() with a message if logging is needed.
-   * @param length Duration in milliseconds before the warning is automatically cleared.
-   */
+  // Remove before 2027.5.0
+  ESPDEPRECATED("Use status_momentary_warning() without a name. Removed in 2027.5.0", "2026.11.0")
   void status_momentary_warning(const char *name, uint32_t length = 5000);
 
-  /** Set error status flag and automatically clear it after a timeout.
-   *
-   * @param name Identifier for the timeout (used to cancel/replace existing timeouts with the same name).
-   *             Must be a static string literal (stored in flash/rodata), not a temporary or dynamic string.
-   *             This is NOT a message to display - use status_set_error() with a message if logging is needed.
-   * @param length Duration in milliseconds before the error is automatically cleared.
-   */
+  /// Set warning status flag and clear it after `length` ms. A new call restarts the timeout.
+  /// `message` is logged in place of "unspecified" when the flag gets set.
+  void status_momentary_warning(uint32_t length = 5000);
+  void status_momentary_warning(const LogString *message, uint32_t length = 5000);
+
+  // Remove before 2027.5.0
+  ESPDEPRECATED("Use status_momentary_error() without a name. Removed in 2027.5.0", "2026.11.0")
   void status_momentary_error(const char *name, uint32_t length = 5000);
+
+  /// Set error status flag and clear it after `length` ms. A new call restarts the timeout.
+  /// `message` is logged in place of "unspecified"; unlike status_set_error() it is not stored.
+  void status_momentary_error(uint32_t length = 5000);
+  void status_momentary_error(const LogString *message, uint32_t length = 5000);
 
   bool has_overridden_loop() const { return (this->component_state_ & COMPONENT_HAS_LOOP) != 0; }
 
@@ -330,6 +363,7 @@ class Component {
 
  protected:
   friend class Application;
+  friend class PollingComponent;  // run_due_polls() reads component_state_
   friend void ::setup();
   friend void ::original_setup();
 
@@ -356,6 +390,8 @@ class Component {
   /// Note: Callers often use the return value to decide whether to log a warning/error,
   /// so once a flag is set, subsequent (potentially different) messages may be suppressed.
   bool set_status_flag_(uint8_t flag);
+  /// Set the error flag and log it; true when it was not set before.
+  bool set_error_flag_(const LogString *message);
 
   /** Set an interval function with a const char* name. Empty name means no cancelling possible.
    *
@@ -385,7 +421,7 @@ class Component {
    * @param interval The interval in ms
    * @param f The function to call
    */
-  void set_interval(const char *name, uint32_t interval, std::function<void()> &&f);  // NOLINT
+  void set_interval(const char *name, uint32_t interval, SchedulerCallback &&f);  // NOLINT
 
   /** Set an interval function with a numeric ID (zero heap allocation).
    *
@@ -393,11 +429,11 @@ class Component {
    * @param interval The interval in ms
    * @param f The function to call
    */
-  void set_interval(uint32_t id, uint32_t interval, std::function<void()> &&f);  // NOLINT
+  void set_interval(uint32_t id, uint32_t interval, SchedulerCallback &&f);  // NOLINT
 
-  void set_interval(InternalSchedulerID id, uint32_t interval, std::function<void()> &&f);  // NOLINT
+  void set_interval(InternalSchedulerID id, uint32_t interval, SchedulerCallback &&f);  // NOLINT
 
-  void set_interval(uint32_t interval, std::function<void()> &&f);  // NOLINT
+  void set_interval(uint32_t interval, SchedulerCallback &&f);  // NOLINT
 
   /** Cancel an interval function.
    *
@@ -430,7 +466,7 @@ class Component {
    * @param timeout The timeout in ms
    * @param f The function to call
    */
-  void set_timeout(const char *name, uint32_t timeout, std::function<void()> &&f);  // NOLINT
+  void set_timeout(const char *name, uint32_t timeout, SchedulerCallback &&f);  // NOLINT
 
   /** Set a timeout function with a numeric ID (zero heap allocation).
    *
@@ -438,11 +474,11 @@ class Component {
    * @param timeout The timeout in ms
    * @param f The function to call
    */
-  void set_timeout(uint32_t id, uint32_t timeout, std::function<void()> &&f);  // NOLINT
+  void set_timeout(uint32_t id, uint32_t timeout, SchedulerCallback &&f);  // NOLINT
 
-  void set_timeout(InternalSchedulerID id, uint32_t timeout, std::function<void()> &&f);  // NOLINT
+  void set_timeout(InternalSchedulerID id, uint32_t timeout, SchedulerCallback &&f);  // NOLINT
 
-  void set_timeout(uint32_t timeout, std::function<void()> &&f);  // NOLINT
+  void set_timeout(uint32_t timeout, SchedulerCallback &&f);  // NOLINT
 
   /** Cancel a timeout function.
    *
@@ -468,19 +504,20 @@ class Component {
    * @param name The name of the defer function (must have static lifetime)
    * @param f The callback
    */
-  void defer(const char *name, std::function<void()> &&f);  // NOLINT
+  void defer(const char *name, SchedulerCallback &&f);  // NOLINT
 
   /// Defer a callback to the next loop() call.
-  void defer(std::function<void()> &&f);  // NOLINT
+  void defer(SchedulerCallback &&f);  // NOLINT
 
   /// Defer a callback with a numeric ID (zero heap allocation)
-  void defer(uint32_t id, std::function<void()> &&f);  // NOLINT
+  void defer(uint32_t id, SchedulerCallback &&f);  // NOLINT
 
   /// Cancel a defer callback using the specified name, name must not be empty.
   bool cancel_defer(const char *name);  // NOLINT
   bool cancel_defer(uint32_t id);       // NOLINT
 
   void status_clear_warning_slow_path_();
+  void status_comm_check_slow_path_();
   void status_clear_error_slow_path_();
 
   // Ordered for optimal packing on 32-bit systems (8 bytes total with vtable)
@@ -491,7 +528,8 @@ class Component {
   /// Bit 3: STATUS_LED_WARNING
   /// Bit 4: STATUS_LED_ERROR
   /// Bit 5: Has overridden loop() (set at registration time)
-  /// Bits 6-7: Unused - reserved for future expansion
+  /// Bit 6: Unused - reserved for future expansion
+  /// Bit 7: COMPONENT_POLLER_ARMED (PollingComponent only)
   uint8_t component_state_{0x00};
   volatile bool pending_enable_loop_{false};  ///< ISR-safe flag for enable_loop_soon_any_context
 #ifdef USE_RUNTIME_STATS
@@ -504,8 +542,8 @@ class Component {
 /** This class simplifies creating components that periodically check a state.
  *
  * You basically just need to implement the update() function, it will be called every update_interval ms
- * after startup. Note that this class cannot guarantee a correct timing, as it's not using timers, just
- * a software polling feature with set_interval() from Component.
+ * after startup. Note that this class cannot guarantee a correct timing, as it's not using timers: the
+ * main loop calls update() once its deadline has passed.
  */
 class PollingComponent : public Component {
  public:
@@ -518,6 +556,8 @@ class PollingComponent : public Component {
   explicit PollingComponent(uint32_t update_interval);
 
   /** Manually set the update interval in ms for this polling object.
+   *
+   * Intervals over INT32_MAX ms (about 24.8 days) run every 24.8 days.
    *
    * @param update_interval The update interval in ms.
    */
@@ -534,14 +574,27 @@ class PollingComponent : public Component {
   /// Get the update interval in ms of this sensor
   virtual uint32_t get_update_interval() const;
 
-  // Start the poller, used for component.suspend
+  // Start the poller, used for component.resume. Main loop only.
   void start_poller();
 
-  // Stop the poller, used for component.suspend
+  // Stop the poller, used for component.suspend. Main loop only.
   void stop_poller();
 
  protected:
+  friend class Application;
+
+  // Defined in application.h, which has App
+  /// Run and re-arm each due poller in [first, last); returns the time after the last update(). Main loop only.
+  static inline uint32_t run_due_polls(Component *const *first, Component *const *last, uint32_t now);
+  inline void arm_poller_(uint32_t deadline);
+  bool is_poller_armed_() const { return (this->component_state_ & COMPONENT_POLLER_ARMED) != 0; }
+  /// Clamp to [1, INT32_MAX] ms: 0 would keep the loop from sleeping
+  static uint32_t poll_deadline_interval(uint32_t interval) {
+    return std::clamp<uint32_t>(interval, 1, static_cast<uint32_t>(std::numeric_limits<int32_t>::max()));
+  }
+
   uint32_t update_interval_;
+  uint32_t next_update_{0};  ///< Deadline of the next update() while armed
 };
 
 // LoopBlockingGuard lives in application.h because it reads its state from App.

@@ -15,20 +15,13 @@
 
 extern "C" {
 #include "lwip/err.h"
+#include "lwip/igmp.h"
 #include "lwip/dns.h"
 #include "lwip/dhcp.h"
-#include "lwip/init.h"  // LWIP_VERSION_
 #include "lwip/apps/sntp.h"
 #include "lwip/netif.h"  // struct netif
 #include <AddrList.h>
 #include "LwipDhcpServer.h"
-#if USE_ARDUINO_VERSION_CODE < VERSION_CODE(3, 1, 0)
-#include <ESP8266WiFi.h>
-#include "ESP8266WiFiAP.h"
-#define wifi_softap_set_dhcps_lease(lease) dhcpSoftAP.set_dhcps_lease(lease)
-#define wifi_softap_set_dhcps_lease_time(time) dhcpSoftAP.set_dhcps_lease_time(time)
-#define wifi_softap_set_dhcps_offer_option(offer, mode) dhcpSoftAP.set_dhcps_offer_option(offer, mode)
-#endif
 }
 
 #include "esphome/core/application.h"
@@ -40,7 +33,7 @@ extern "C" {
 
 namespace esphome::wifi {
 
-static const char *const TAG = "wifi_esp8266";
+ESPHOME_LOG_TAG(TAG, "wifi_esp8266");
 
 enum class ESP8266WiFiSTAState : uint8_t {
   IDLE,             // Not connecting
@@ -51,14 +44,42 @@ enum class ESP8266WiFiSTAState : uint8_t {
   ERROR_FAILED,     // Connection failed (auth, timeout, etc.)
 };
 
+#ifdef USE_WIFI_AP
+// The SDK frees the soft-AP netif when the AP is turned off, but the lwIP glue keeps a pointer to it. Drop the
+// multicast groups first, so no IGMP report that mDNS armed is sent through freed memory.
+static void stop_ap_igmp() {
+  for (netif *intf = netif_list; intf != nullptr; intf = intf->next) {
+    if (intf->num == SOFTAP_IF) {
+      igmp_stop(intf);
+      igmp_start(intf);  // keeps the all-systems group, which must stay the first entry
+    }
+  }
+}
+#endif
+
+// The SDK also frees the station netif when the station is off. Keep its groups (lwIP reports them again on
+// reconnect) and cancel only pending reports and leaves.
+static void quiet_sta_igmp() {
+  netif *intf = netif_get_by_index(STATION_IF + 1);  // lwIP indexes are num + 1
+  if (intf == nullptr)
+    return;
+  for (auto *group = netif_igmp_data(intf); group != nullptr; group = group->next) {
+    group->timer = 0;
+    group->last_reporter_flag = 0;
+  }
+}
+
 bool WiFiComponent::wifi_mode_(optional<bool> sta, optional<bool> ap) {
   uint8_t current_mode = wifi_get_opmode();
   bool current_sta = current_mode & 0b01;
   bool current_ap = current_mode & 0b10;
   bool target_sta = sta.value_or(current_sta);
   bool target_ap = ap.value_or(current_ap);
-  if (current_sta == target_sta && current_ap == target_ap)
+  if (current_sta == target_sta && current_ap == target_ap) {
+    if (ap.has_value())
+      this->ap_started_ = *ap;
     return true;
+  }
 
   if (target_sta && !current_sta) {
     ESP_LOGV(TAG, "Enabling STA");
@@ -67,11 +88,17 @@ bool WiFiComponent::wifi_mode_(optional<bool> sta, optional<bool> ap) {
     // Stop DHCP client when disabling STA
     // See https://github.com/esp8266/Arduino/pull/5703
     wifi_station_dhcpc_stop();
+    quiet_sta_igmp();
   }
   if (target_ap && !current_ap) {
     ESP_LOGV(TAG, "Enabling AP");
   } else if (!target_ap && current_ap) {
     ESP_LOGV(TAG, "Disabling AP");
+#ifdef USE_WIFI_AP
+    stop_ap_igmp();
+    // While the soft-AP is up; with it off the SDK refuses this, and ESP-NOW's soft-AP could not clear the address
+    wifi_softap_dhcps_stop();
+#endif
   }
 
   ETS_UART_INTR_DISABLE();
@@ -88,7 +115,9 @@ bool WiFiComponent::wifi_mode_(optional<bool> sta, optional<bool> ap) {
     return false;
   }
 
-  this->ap_started_ = target_ap;
+  // Only what the caller asked: ESP-NOW's hidden soft-AP can hold the AP bit without being Wi-Fi's AP
+  if (ap.has_value())
+    this->ap_started_ = *ap;
 
   return ret;
 }
@@ -119,16 +148,12 @@ bool WiFiComponent::wifi_apply_power_save_() {
   wifi_fpm_auto_sleep_set_in_null_mode(1);
   bool success = wifi_set_sleep_type(power_save);
 #ifdef USE_WIFI_POWER_SAVE_LISTENERS
-  if (success) {
-    for (auto *listener : this->power_save_listeners_) {
-      listener->on_wifi_power_save(this->power_save_);
-    }
-  }
+  if (success)
+    this->power_save_callbacks_.call(this->power_save_);
 #endif
   return success;
 }
 
-#if LWIP_VERSION_MAJOR != 1
 /*
   lwip v2 needs to be notified of IP changes, see also
   https://github.com/d-a-v/Arduino/blob/0e7d21e17144cfc5f53c016191daca8723e89ee8/libraries/ESP8266WiFi/src/ESP8266WiFiSTA.cpp#L251
@@ -149,7 +174,6 @@ static void sta_netif_down() {
   if (iface != nullptr)
     netif_set_down(iface);
 }
-#endif
 
 bool WiFiComponent::wifi_sta_ip_config_(const optional<ManualIP> &manual_ip) {
   // enable STA
@@ -176,14 +200,12 @@ bool WiFiComponent::wifi_sta_ip_config_(const optional<ManualIP> &manual_ip) {
 
   bool ret = true;
 
-#if LWIP_VERSION_MAJOR != 1
   // get current->previous IP address
   // (check below)
   ip_info previp{};
   wifi_get_ip_info(STATION_IF, &previp);
-#endif
 
-  struct ip_info info {};
+  struct ip_info info{};
   info.ip = manual_ip->static_ip;
   info.gw = manual_ip->gateway;
   info.netmask = manual_ip->subnet;
@@ -211,14 +233,12 @@ bool WiFiComponent::wifi_sta_ip_config_(const optional<ManualIP> &manual_ip) {
     dns_setserver(1, &dns);
   }
 
-#if LWIP_VERSION_MAJOR != 1
   // trigger address change by calling lwIP-v1.4 api
   // only when ip is already set by other mean (generally dhcp)
   if (previp.ip.addr != 0 && previp.ip.addr != info.ip.addr) {
     netif_set_addr(eagle_lwip_getif(STATION_IF), reinterpret_cast<const ip4_addr_t *>(&info.ip),
                    reinterpret_cast<const ip4_addr_t *>(&info.netmask), reinterpret_cast<const ip4_addr_t *>(&info.gw));
   }
-#endif
   return ret;
 }
 
@@ -229,7 +249,7 @@ network::IPAddresses WiFiComponent::wifi_sta_ip_addresses() {
   uint8_t index = 0;
   // addrList enumerates all lwIP netifs, including the SoftAP / fallback hotspot. Filter out
   // the AP address so the STA address is reported as the device IP (see issue #17181).
-  struct ip_info ap_ip {};
+  struct ip_info ap_ip{};
   wifi_get_ip_info(SOFTAP_IF, &ap_ip);
   network::IPAddress ap_address(&ap_ip.ip);
   bool filter_ap = ap_address.is_set();
@@ -254,11 +274,7 @@ bool WiFiComponent::wifi_apply_hostname_() {
   // via LWIP_NETIF_HOSTNAME — no dhcp_renew() needed. The hostname is
   // fixed at compile time and never changes at runtime.
   for (netif *intf = netif_list; intf; intf = intf->next) {
-#if LWIP_VERSION_MAJOR == 1
-    intf->hostname = (char *) wifi_station_get_hostname();
-#else
     intf->hostname = wifi_station_get_hostname();
-#endif
   }
 
   return ret;
@@ -270,8 +286,11 @@ bool WiFiComponent::wifi_sta_connect_(const WiFiAP &ap) {
     return false;
 
   this->wifi_disconnect_();
+  // The SDK queues a disconnect event for the attempt or connection that ended. Let it arrive now, before the
+  // reset below, or it arrives after the new attempt starts and fails it.
+  yield();
 
-  struct station_config conf {};
+  struct station_config conf{};
   memset(&conf, 0, sizeof(conf));
   if (ap.ssid_.size() > sizeof(conf.ssid)) {
     ESP_LOGE(TAG, "SSID too long");
@@ -376,17 +395,17 @@ bool WiFiComponent::wifi_sta_connect_(const WiFiAP &ap) {
 
   this->wifi_apply_hostname_();
 
-  // Reset flags, do this _before_ wifi_station_connect as the callback method
-  // may be called from wifi_station_connect
-  this->sta_state_ = static_cast<uint8_t>(ESP8266WiFiSTAState::CONNECTING);
-
   ETS_UART_INTR_DISABLE();
   ret = wifi_station_connect();
   ETS_UART_INTR_ENABLE();
   if (!ret) {
     ESP_LOGV(TAG, "wifi_station_connect failed");
+    this->sta_state_ = static_cast<uint8_t>(ESP8266WiFiSTAState::ERROR_FAILED);
     return false;
   }
+  // Reset after, not before: the failure of the attempt this one replaces is reported during the yield above
+  this->sta_state_ = static_cast<uint8_t>(ESP8266WiFiSTAState::CONNECTING);
+  this->error_from_callback_ = false;
 
 #if USE_NETWORK_IPV6
   bool connected = false;
@@ -426,16 +445,14 @@ static_assert(AUTH_OPEN == 0 && AUTH_WEP == 1 && AUTH_WPA_PSK == 2 && AUTH_WPA2_
               "AUTH_* constants are not contiguous");
 PROGMEM_STRING_TABLE(AuthModeStrings, "OPEN", "WEP", "WPA PSK", "WPA2 PSK", "WPA/WPA2 PSK", "UNKNOWN");
 
-const LogString *get_auth_mode_str(uint8_t mode) {
-  return AuthModeStrings::get_log_str(mode, AuthModeStrings::LAST_INDEX);
-}
+const LogString *get_auth_mode_str(uint8_t mode) { return AuthModeStrings::get_log_str(mode); }
 
 // WiFi op mode strings indexed by WIFI_* constants (0-3), with UNKNOWN at last index
 static_assert(WIFI_OFF == 0 && WIFI_STA == 1 && WIFI_AP == 2 && WIFI_AP_STA == 3,
               "WIFI_* op mode constants are not contiguous");
 PROGMEM_STRING_TABLE(OpModeStrings, "OFF", "STA", "AP", "AP+STA", "UNKNOWN");
 
-const LogString *get_op_mode_str(uint8_t mode) { return OpModeStrings::get_log_str(mode, OpModeStrings::LAST_INDEX); }
+const LogString *get_op_mode_str(uint8_t mode) { return OpModeStrings::get_log_str(mode); }
 
 // Use if-chain instead of switch to avoid jump tables in RODATA (wastes RAM on ESP8266).
 // A single switch would generate a sparse lookup table with ~175 default entries, wasting 700 bytes of RAM.
@@ -530,9 +547,7 @@ void WiFiComponent::wifi_event_callback(System_Event_t *event) {
         global_wifi_component->sta_state_ = static_cast<uint8_t>(ESP8266WiFiSTAState::ERROR_FAILED);
       }
       global_wifi_component->error_from_callback_ = true;
-#if LWIP_VERSION_MAJOR != 1
       sta_netif_down();
-#endif
 #ifdef USE_WIFI_CONNECT_STATE_LISTENERS
       global_wifi_component->pending_.disconnect = true;
 #endif
@@ -546,9 +561,7 @@ void WiFiComponent::wifi_event_callback(System_Event_t *event) {
       // https://lbsfilm.at/blog/wpa2-authenticationmode-downgrade-in-espressif-microprocessors
       if (it.old_mode != AUTH_OPEN && it.new_mode == AUTH_OPEN) {
         ESP_LOGW(TAG, "Potential Authmode downgrade detected, disconnecting");
-#if LWIP_VERSION_MAJOR != 1
         sta_netif_down();
-#endif
         wifi_station_disconnect();
         global_wifi_component->error_from_callback_ = true;
       }
@@ -572,6 +585,9 @@ void WiFiComponent::wifi_event_callback(System_Event_t *event) {
       break;
     }
     case EVENT_SOFTAPMODE_STACONNECTED: {
+#ifdef USE_WIFI_AP
+      global_wifi_component->ap_clients_++;
+#endif
 #if ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_VERBOSE
       auto it = event->event_info.sta_connected;
       char mac_buf[MAC_ADDRESS_PRETTY_BUFFER_SIZE];
@@ -581,6 +597,10 @@ void WiFiComponent::wifi_event_callback(System_Event_t *event) {
       break;
     }
     case EVENT_SOFTAPMODE_STADISCONNECTED: {
+#ifdef USE_WIFI_AP
+      if (global_wifi_component->ap_clients_ > 0)
+        global_wifi_component->ap_clients_--;
+#endif
 #if ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_VERBOSE
       auto it = event->event_info.sta_disconnected;
       char mac_buf[MAC_ADDRESS_PRETTY_BUFFER_SIZE];
@@ -693,9 +713,9 @@ bool WiFiComponent::wifi_scan_start_(bool passive) {
   // (e.g., roaming scan completed just before unexpected disconnect)
   this->scan_done_ = false;
 
-  struct scan_config config {};
+  struct scan_config config{};
   memset(&config, 0, sizeof(config));
-  config.ssid = nullptr;
+  config.ssid = reinterpret_cast<uint8_t *>(const_cast<char *>(this->scan_driver_filter_()));
   config.bssid = nullptr;
   config.channel = 0;
   config.show_hidden = 1;
@@ -722,6 +742,7 @@ bool WiFiComponent::wifi_scan_start_(bool passive) {
     ESP_LOGV(TAG, "wifi_station_scan failed");
     return false;
   }
+  this->scan_driver_filtered_ = config.ssid != nullptr;
 
   return ret;
 }
@@ -729,9 +750,7 @@ bool WiFiComponent::wifi_disconnect_() {
   bool ret = true;
   // Only call disconnect if interface is up
   if (wifi_get_opmode() & WIFI_STA) {
-#if LWIP_VERSION_MAJOR != 1
     sta_netif_down();
-#endif
     ret = wifi_station_disconnect();
   }
   station_config conf{};
@@ -743,6 +762,14 @@ bool WiFiComponent::wifi_disconnect_() {
 }
 void WiFiComponent::s_wifi_scan_done_callback(void *arg, STATUS status) {
   global_wifi_component->wifi_scan_done_callback_(arg, status);
+}
+
+// A 32 character SSID fills bss_info::ssid and has no terminator there
+static StringRef copy_ssid(const bss_info &bss, std::span<char, SSID_BUFFER_SIZE> buffer) {
+  const size_t len = std::min<size_t>(bss.ssid_len, sizeof(bss.ssid));
+  memcpy(buffer.data(), bss.ssid, len);
+  buffer[len] = '\0';
+  return {buffer.data(), len};
 }
 
 void WiFiComponent::wifi_scan_done_callback_(void *arg, STATUS status) {
@@ -765,25 +792,30 @@ void WiFiComponent::wifi_scan_done_callback_(void *arg, STATUS status) {
   // First pass: count matching networks (linked list is non-destructive)
   size_t total = 0;
   size_t count = 0;
+  char ssid_buf[SSID_BUFFER_SIZE];
   for (bss_info *it = head; it != nullptr; it = STAILQ_NEXT(it, next)) {
     total++;
-    const char *ssid_cstr = reinterpret_cast<const char *>(it->ssid);
-    if (needs_full || this->matches_configured_network_(ssid_cstr, it->bssid)) {
+    const StringRef ssid = copy_ssid(*it, ssid_buf);
+    if (needs_full || this->matches_configured_network_(ssid.c_str(), it->bssid)) {
       count++;
     }
   }
 
-  this->scan_result_.init(count);  // Exact allocation
+  if (!this->scan_result_.try_init(count)) {
+    ESP_LOGW(TAG, "No memory for %zu scan results", count);
+    this->scan_done_ = true;
+    return;
+  }
 
   // Second pass: store matching networks
   for (bss_info *it = head; it != nullptr; it = STAILQ_NEXT(it, next)) {
-    const char *ssid_cstr = reinterpret_cast<const char *>(it->ssid);
-    if (needs_full || this->matches_configured_network_(ssid_cstr, it->bssid)) {
+    const StringRef ssid = copy_ssid(*it, ssid_buf);
+    if (needs_full || this->matches_configured_network_(ssid.c_str(), it->bssid)) {
       this->scan_result_.emplace_back(
-          bssid_t{it->bssid[0], it->bssid[1], it->bssid[2], it->bssid[3], it->bssid[4], it->bssid[5]}, ssid_cstr,
-          it->ssid_len, it->channel, it->rssi, it->authmode != AUTH_OPEN, it->is_hidden != 0);
+          bssid_t{it->bssid[0], it->bssid[1], it->bssid[2], it->bssid[3], it->bssid[4], it->bssid[5]}, ssid.c_str(),
+          ssid.size(), it->channel, it->rssi, it->authmode != AUTH_OPEN, it->is_hidden != 0);
     } else {
-      this->log_discarded_scan_result_(ssid_cstr, it->bssid, it->rssi, it->channel);
+      this->log_discarded_scan_result_(ssid.c_str(), it->bssid, it->rssi, it->channel);
     }
   }
   ESP_LOGV(TAG, "Scan complete: %zu found, %zu stored%s", total, this->scan_result_.size(),
@@ -800,7 +832,7 @@ bool WiFiComponent::wifi_ap_ip_config_(const optional<ManualIP> &manual_ip) {
   if (!this->wifi_mode_({}, true))
     return false;
 
-  struct ip_info info {};
+  struct ip_info info{};
   if (manual_ip.has_value()) {
     info.ip = manual_ip->static_ip;
     info.gw = manual_ip->gateway;
@@ -822,11 +854,7 @@ bool WiFiComponent::wifi_ap_ip_config_(const optional<ManualIP> &manual_ip) {
     return false;
   }
 
-#if USE_ARDUINO_VERSION_CODE < VERSION_CODE(3, 1, 0)
-  dhcpSoftAP.begin(&info);
-#endif
-
-  struct dhcps_lease lease {};
+  struct dhcps_lease lease{};
   lease.enable = true;
   network::IPAddress start_address = network::IPAddress(&info.ip);
   start_address += 99;
@@ -849,16 +877,7 @@ bool WiFiComponent::wifi_ap_ip_config_(const optional<ManualIP> &manual_ip) {
     return false;
   }
 
-#if USE_ARDUINO_VERSION_CODE >= VERSION_CODE(3, 1, 0)
   ESP8266WiFiClass::softAPDhcpServer().setRouter(true);  // send ROUTER option with netif's gateway IP
-#else
-  uint8_t mode = 1;
-  // bit0, 1 enables router information from ESP8266 SoftAP DHCP server.
-  if (!wifi_softap_set_dhcps_offer_option(OFFER_ROUTER, &mode)) {
-    ESP_LOGE(TAG, "wifi_softap_set_dhcps_offer_option failed");
-    return false;
-  }
-#endif
 
   if (!wifi_softap_dhcps_start()) {
     ESP_LOGE(TAG, "Starting SoftAP DHCPS failed");
@@ -873,7 +892,7 @@ bool WiFiComponent::wifi_start_ap_(const WiFiAP &ap) {
   if (!this->wifi_mode_({}, true))
     return false;
 
-  struct softap_config conf {};
+  struct softap_config conf{};
   if (ap.ssid_.size() > sizeof(conf.ssid)) {
     ESP_LOGE(TAG, "AP SSID too long");
     return false;
@@ -922,7 +941,7 @@ bool WiFiComponent::wifi_start_ap_(const WiFiAP &ap) {
 }
 
 network::IPAddress WiFiComponent::wifi_soft_ap_ip() {
-  struct ip_info ip {};
+  struct ip_info ip{};
   wifi_get_ip_info(SOFTAP_IF, &ip);
   return network::IPAddress(&ip.ip);
 }
@@ -930,14 +949,14 @@ network::IPAddress WiFiComponent::wifi_soft_ap_ip() {
 
 bssid_t WiFiComponent::wifi_bssid() {
   bssid_t bssid{};
-  struct station_config conf {};
+  struct station_config conf{};
   if (wifi_station_get_config(&conf)) {
     std::copy_n(conf.bssid, bssid.size(), bssid.begin());
   }
   return bssid;
 }
 const char *WiFiComponent::wifi_ssid_to(std::span<char, SSID_BUFFER_SIZE> buffer) {
-  struct station_config conf {};
+  struct station_config conf{};
   if (!wifi_station_get_config(&conf)) {
     buffer[0] = '\0';
     return buffer.data();
@@ -957,12 +976,12 @@ int8_t WiFiComponent::wifi_rssi() {
 }
 int32_t WiFiComponent::get_wifi_channel() { return wifi_get_channel(); }
 network::IPAddress WiFiComponent::wifi_subnet_mask_() {
-  struct ip_info ip {};
+  struct ip_info ip{};
   wifi_get_ip_info(STATION_IF, &ip);
   return network::IPAddress(&ip.netmask);
 }
 network::IPAddress WiFiComponent::wifi_gateway_ip_() {
-  struct ip_info ip {};
+  struct ip_info ip{};
   wifi_get_ip_info(STATION_IF, &ip);
   return network::IPAddress(&ip.gw);
 }
@@ -1002,5 +1021,20 @@ void WiFiComponent::process_pending_callbacks_() {
 }
 
 }  // namespace esphome::wifi
+
+// Linked with -Wl,--wrap=rijndaelKeySetupEnc unless a network uses EAP, so the SDK's 768 B libcrypto copy is
+// dropped. The boot ROM's copy is AES-128 only and returns nothing, while aes_encrypt_init() stores the return
+// value as the round count, so wrap it in the SDK's signature.
+static constexpr uint32_t ROM_RIJNDAEL_KEY_SETUP_ENC_ADDR = 0x40009300;
+
+// NOLINTNEXTLINE(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp,readability-identifier-naming)
+extern "C" int __wrap_rijndaelKeySetupEnc(uint32_t rk[], const uint8_t cipher_key[], int key_bits) {
+  if (key_bits != 128)
+    return -1;
+  using RomKeySetup = void (*)(uint32_t[], const uint8_t[]);
+  reinterpret_cast<RomKeySetup>(ROM_RIJNDAEL_KEY_SETUP_ENC_ADDR)(rk, cipher_key);  // NOLINT(performance-no-int-to-ptr)
+  return 10;
+}
+
 #endif
 #endif

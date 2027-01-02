@@ -6,7 +6,6 @@ import esphome.config_validation as cv
 from esphome.const import (
     CONF_BITS_PER_SAMPLE,
     CONF_CHANNEL,
-    CONF_ID,
     CONF_NUM_CHANNELS,
     CONF_SAMPLE_RATE,
 )
@@ -38,7 +37,12 @@ I2SAudioMicrophone = i2s_audio_ns.class_(
 )
 
 INTERNAL_ADC_VARIANTS = [esp32.VARIANT_ESP32]
-PDM_VARIANTS = [esp32.VARIANT_ESP32, esp32.VARIANT_ESP32S3, esp32.VARIANT_ESP32P4]
+PDM_VARIANTS = [
+    esp32.VARIANT_ESP32,
+    esp32.VARIANT_ESP32S3,
+    esp32.VARIANT_ESP32P4,
+    esp32.VARIANT_ESP32S31,
+]
 
 i2s_pdm_dsr_t = cg.global_ns.enum("i2s_pdm_dsr_t")
 I2S_PDM_DSR = {
@@ -146,8 +150,7 @@ FINAL_VALIDATE_SCHEMA = _final_validate
 
 
 async def to_code(config: ConfigType) -> None:
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
+    var = await cg.new_component(config)
     await register_i2s_audio_component(var, config)
     await microphone.register_microphone(var, config)
 

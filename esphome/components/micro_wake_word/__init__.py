@@ -6,10 +6,10 @@ import re
 from urllib.parse import urljoin
 
 from esphome import automation, external_files, git
-from esphome.automation import register_action, register_condition
 from esphome.bundle import add_bundle_file
 import esphome.codegen as cg
 from esphome.components import esp32, microphone, ota, psram
+from esphome.components.const import CONF_WINDOW
 from esphome.components.http_request import validate_url
 import esphome.config_validation as cv
 from esphome.const import (
@@ -42,9 +42,14 @@ DEPENDENCIES = ["microphone"]
 DOMAIN = "micro_wake_word"
 
 
+CONF_TASK_CORE = "task_core"
+
 CONF_FEATURE_STEP_SIZE = "feature_step_size"
 CONF_MODELS = "models"
+CONF_RING_BUFFER_DURATION = "ring_buffer_duration"
+CONF_PLAYBACK_REJECTION = "playback_rejection"
 CONF_ON_WAKE_WORD_DETECTED = "on_wake_word_detected"
+CONF_PREFER_INTERNAL_RAM = "prefer_internal_ram"
 CONF_PROBABILITY_CUTOFF = "probability_cutoff"
 CONF_SLIDING_WINDOW_AVERAGE_SIZE = "sliding_window_average_size"
 CONF_SLIDING_WINDOW_SIZE = "sliding_window_size"
@@ -58,19 +63,9 @@ micro_wake_word_ns = cg.esphome_ns.namespace("micro_wake_word")
 
 MicroWakeWord = micro_wake_word_ns.class_("MicroWakeWord", cg.Component)
 
-DisableModelAction = micro_wake_word_ns.class_("DisableModelAction", automation.Action)
-EnableModelAction = micro_wake_word_ns.class_("EnableModelAction", automation.Action)
-StartAction = micro_wake_word_ns.class_("StartAction", automation.Action)
-StopAction = micro_wake_word_ns.class_("StopAction", automation.Action)
-
-ModelIsEnabledCondition = micro_wake_word_ns.class_(
-    "ModelIsEnabledCondition", automation.Condition
-)
-IsRunningCondition = micro_wake_word_ns.class_(
-    "IsRunningCondition", automation.Condition
-)
 
 WakeWordModel = micro_wake_word_ns.class_("WakeWordModel")
+DetectionEvent = micro_wake_word_ns.struct("DetectionEvent")
 
 
 def _validate_json_filename(value):
@@ -418,6 +413,27 @@ def _download_http_models(config: ConfigType) -> ConfigType:
     return config
 
 
+_DUAL_CORE_VARIANTS = [
+    esp32.VARIANT_ESP32,
+    esp32.VARIANT_ESP32S3,
+    esp32.VARIANT_ESP32P4,
+    esp32.VARIANT_ESP32H4,
+    esp32.VARIANT_ESP32S31,
+]
+
+
+def _validate_task_core(config: ConfigType) -> ConfigType:
+    if config[CONF_TASK_CORE] != 1:
+        return config
+    esp32.only_on_variant(
+        supported=_DUAL_CORE_VARIANTS,
+        msg_prefix="micro_wake_word task_core: 1",
+    )(config)
+    if esp32.user_sdkconfig_bool("CONFIG_FREERTOS_UNICORE"):
+        raise cv.Invalid("task_core: 1 requires FreeRTOS dual-core mode")
+    return config
+
+
 CONFIG_SCHEMA = cv.All(
     cv.Schema(
         {
@@ -433,11 +449,27 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(CONF_MODELS, default=[]): cv.ensure_list(
                 cv.maybe_simple_value(MODEL_SCHEMA, key=CONF_MODEL)
             ),
+            cv.Optional(CONF_PLAYBACK_REJECTION): cv.Schema(
+                {
+                    cv.Required(CONF_MODEL): cv.use_id(WakeWordModel),
+                    cv.Required(CONF_MICROPHONE): microphone.microphone_source_schema(),
+                    cv.Optional(CONF_WINDOW, default="250ms"): cv.All(
+                        cv.positive_time_period_milliseconds,
+                        cv.Range(max=cv.TimePeriod(milliseconds=1000)),
+                    ),
+                }
+            ),
             cv.Optional(CONF_ON_WAKE_WORD_DETECTED): automation.validate_automation(
                 single=True
             ),
             cv.Optional(CONF_VAD): _maybe_empty_vad_schema,
             cv.Optional(CONF_STOP_AFTER_DETECTION, default=True): cv.boolean,
+            cv.Optional(CONF_TASK_CORE, default=-1): cv.int_range(min=-1, max=1),
+            cv.Optional(CONF_PREFER_INTERNAL_RAM, default=False): cv.boolean,
+            # At least one feature window and at most a second of audio
+            cv.Optional(CONF_RING_BUFFER_DURATION): cv.time_period_range(
+                cv.positive_time_period_milliseconds, min="120ms", max="1s"
+            ),
             cv.Optional(CONF_TASK_STACK_IN_PSRAM): psram.validate_task_stack_in_psram,
             cv.Optional(CONF_MODEL): cv.invalid(
                 f"The {CONF_MODEL} parameter has moved to be a list element under the {CONF_MODELS} parameter."
@@ -493,10 +525,45 @@ def _model_config_to_manifest_data(model_config):
     return _load_model_data(file)
 
 
-def _feature_step_size_validate(config):
+def _validate_playback_model(config: ConfigType) -> ConfigType:
+    if not (rejection := config.get(CONF_PLAYBACK_REJECTION)):
+        return config
+    target = next(
+        (m for m in config[CONF_MODELS] if m[CONF_ID] == rejection[CONF_MODEL]), None
+    )
+    # A VAD model can also be in the list of models
+    if (
+        target is None
+        or _model_config_to_manifest_data(target[CONF_MODEL])[0][KEY_WAKE_WORD] == "vad"
+    ):
+        raise cv.Invalid("Playback rejection requires a compiled-in wake word model")
+    return config
+
+
+def _warn_playback_task_core(config: ConfigType) -> ConfigType:
+    # The loopback reference task runs on core 1
+    if (
+        CONF_PLAYBACK_REJECTION in config
+        and config[CONF_TASK_CORE] != 0
+        and esp32.get_esp32_variant() in _DUAL_CORE_VARIANTS
+        and not esp32.user_sdkconfig_bool("CONFIG_FREERTOS_UNICORE")
+    ):
+        _LOGGER.warning(
+            "micro_wake_word playback_rejection: set task_core: 0, or the inference "
+            "task competes with the playback reference and drops its audio"
+        )
+    return config
+
+
+def _feature_step_size_validate(config: ConfigType) -> ConfigType:
+    # The VAD model shares the audio frontend with the wake word models
+    model_parameters_list = [*config[CONF_MODELS]]
+    if vad := config.get(CONF_VAD):
+        model_parameters_list.append(vad)
+
     features_step_size = None
 
-    for model_parameters in config[CONF_MODELS]:
+    for model_parameters in model_parameters_list:
         model_config = model_parameters.get(CONF_MODEL)
         manifest, _ = _model_config_to_manifest_data(model_config)
 
@@ -507,6 +574,8 @@ def _feature_step_size_validate(config):
         elif features_step_size != model_step_size:
             raise cv.Invalid("Cannot load models with different features step sizes")
 
+    return config
+
 
 FINAL_VALIDATE_SCHEMA = cv.All(
     cv.Schema(
@@ -516,30 +585,50 @@ FINAL_VALIDATE_SCHEMA = cv.All(
             ): microphone.final_validate_microphone_source_schema(
                 "micro_wake_word", sample_rate=16000
             ),
+            cv.Optional(CONF_PLAYBACK_REJECTION): cv.Schema(
+                {
+                    cv.Required(
+                        CONF_MICROPHONE
+                    ): microphone.final_validate_microphone_source_schema(
+                        "micro_wake_word playback", sample_rate=16000
+                    ),
+                },
+                extra=cv.ALLOW_EXTRA,
+            ),
         },
         extra=cv.ALLOW_EXTRA,
     ),
+    _validate_task_core,
+    _validate_playback_model,
+    _warn_playback_task_core,
     _feature_step_size_validate,
 )
 
 
 async def to_code(config):
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
+    var = await cg.new_component(config)
 
     mic_source = await microphone.microphone_source_to_code(config[CONF_MICROPHONE])
     cg.add(var.set_microphone_source(mic_source))
 
     cg.add_define("USE_MICRO_WAKE_WORD")
-    ota.request_ota_state_listeners()
+    cg.add_define(
+        "MICRO_WAKE_WORD_TASK_CORE",
+        cg.RawExpression("tskNO_AFFINITY")
+        if config[CONF_TASK_CORE] == -1
+        else config[CONF_TASK_CORE],
+    )
+    if config[CONF_PREFER_INTERNAL_RAM]:
+        cg.add_define("USE_MICRO_WAKE_WORD_INTERNAL_RAM")
+    ota.request_ota_global_state_listener()
 
     if config.get(CONF_TASK_STACK_IN_PSRAM):
         cg.add(var.set_task_stack_in_psram(True))
         psram.request_external_task_stack()
 
-    esp32.add_idf_component(name="espressif/esp-tflite-micro", ref="1.3.3~1")
+    esp32.add_idf_component(name="espressif/esp-tflite-micro", ref="1.4.4")
     # Pin esp-nn for stable future builds (esp-tflite-micro depends on esp-nn)
-    esp32.add_idf_component(name="espressif/esp-nn", ref="1.1.2")
+    esp32.add_idf_component(name="espressif/esp-nn", ref="1.6.0")
 
     esp32.add_idf_component(name="esphome/esp-micro-speech-features", ref="1.2.3")
 
@@ -555,6 +644,7 @@ async def to_code(config):
 
     # Default feature step size for runtime models
     feature_step_size = 10
+    rejection = config.get(CONF_PLAYBACK_REJECTION)
 
     for i, model_parameters in enumerate(config[CONF_MODELS]):
         model_config = model_parameters.get(CONF_MODEL)
@@ -581,6 +671,7 @@ async def to_code(config):
             cg.add(
                 var.add_vad_model(
                     prog_arr,
+                    len(data),
                     quantized_probability_cutoff,
                     sliding_window_size,
                     manifest[KEY_MICRO][CONF_TENSOR_ARENA_SIZE],
@@ -589,14 +680,18 @@ async def to_code(config):
         else:
             # Only enable the first wake word by default. After first boot, the enable state is saved/loaded to the flash
             default_enabled = i == 0
-            wake_word_model = cg.new_Pvariable(
-                model_parameters[CONF_ID],
-                str(model_parameters[CONF_ID]),
+            model_args = (
                 prog_arr,
+                len(data),
                 quantized_probability_cutoff,
                 sliding_window_size,
                 manifest[KEY_WAKE_WORD],
                 manifest[KEY_MICRO][CONF_TENSOR_ARENA_SIZE],
+            )
+            wake_word_model = cg.new_Pvariable(
+                model_parameters[CONF_ID],
+                str(model_parameters[CONF_ID]),
+                *model_args,
                 default_enabled,
                 model_parameters[CONF_INTERNAL],
             )
@@ -605,37 +700,61 @@ async def to_code(config):
                 cg.add(wake_word_model.add_trained_language(lang))
 
             cg.add(var.add_wake_word_model(wake_word_model))
+            if rejection and rejection[CONF_MODEL] == model_parameters[CONF_ID]:
+                cg.add_define("USE_MICRO_WAKE_WORD_PLAYBACK")
+                playback_mic = await microphone.microphone_source_to_code(
+                    rejection[CONF_MICROPHONE]
+                )
+                reference = WakeWordModel.new(
+                    str(model_parameters[CONF_ID]) + "_playback",
+                    *model_args,
+                    True,
+                    True,
+                )
+                cg.add(
+                    var.set_playback_rejection(
+                        playback_mic,
+                        wake_word_model,
+                        reference,
+                        rejection[CONF_WINDOW].total_milliseconds,
+                    )
+                )
 
     cg.add(var.set_features_step_size(feature_step_size))
+    if (ring_buffer_duration := config.get(CONF_RING_BUFFER_DURATION)) is not None:
+        cg.add(var.set_ring_buffer_duration_ms(ring_buffer_duration.total_milliseconds))
     cg.add(var.set_stop_after_detection(config[CONF_STOP_AFTER_DETECTION]))
 
-    if on_wake_word_detection_config := config.get(CONF_ON_WAKE_WORD_DETECTED):
-        await automation.build_automation(
-            var.get_wake_word_detected_trigger(),
-            [(cg.std_string, "wake_word")],
-            on_wake_word_detection_config,
+    if (on_detected := config.get(CONF_ON_WAKE_WORD_DETECTED)) is not None:
+        cg.add_define("USE_MICRO_WAKE_WORD_DETECTED_TRIGGER")
+        # Not on the shared callbacks: voice_assistant must record the detection first
+        cg.add(
+            var.set_on_wake_word_detected(
+                await automation.build_trigger_callback(
+                    [(cg.std_string, "wake_word")],
+                    on_detected,
+                    params=[(DetectionEvent.const_ref(), "event")],
+                    forward=["*event.wake_word"],
+                )
+            )
         )
 
 
 MICRO_WAKE_WORD_ACTION_SCHEMA = cv.Schema({cv.GenerateID(): cv.use_id(MicroWakeWord)})
 
-
-@register_action(
+automation.register_apply_action(
     "micro_wake_word.start",
-    StartAction,
     MICRO_WAKE_WORD_ACTION_SCHEMA,
-    synchronous=True,
+    automation.ApplyCall("start()"),
 )
-@register_action(
-    "micro_wake_word.stop", StopAction, MICRO_WAKE_WORD_ACTION_SCHEMA, synchronous=True
+automation.register_apply_action(
+    "micro_wake_word.stop",
+    MICRO_WAKE_WORD_ACTION_SCHEMA,
+    automation.ApplyCall("stop()"),
 )
-@register_condition(
-    "micro_wake_word.is_running", IsRunningCondition, MICRO_WAKE_WORD_ACTION_SCHEMA
+automation.register_apply_condition(
+    "micro_wake_word.is_running", MICRO_WAKE_WORD_ACTION_SCHEMA, "is_running()"
 )
-async def micro_wake_word_action_to_code(config, action_id, template_arg, args):
-    var = cg.new_Pvariable(action_id, template_arg)
-    await cg.register_parented(var, config[CONF_ID])
-    return var
 
 
 MICRO_WAKE_WORLD_MODEL_ACTION_SCHEMA = automation.maybe_simple_id(
@@ -644,24 +763,18 @@ MICRO_WAKE_WORLD_MODEL_ACTION_SCHEMA = automation.maybe_simple_id(
     }
 )
 
-
-@register_action(
+automation.register_apply_action(
     "micro_wake_word.enable_model",
-    EnableModelAction,
     MICRO_WAKE_WORLD_MODEL_ACTION_SCHEMA,
-    synchronous=True,
+    automation.ApplyCall("enable()"),
 )
-@register_action(
+automation.register_apply_action(
     "micro_wake_word.disable_model",
-    DisableModelAction,
     MICRO_WAKE_WORLD_MODEL_ACTION_SCHEMA,
-    synchronous=True,
+    automation.ApplyCall("disable()"),
 )
-@register_condition(
+automation.register_apply_condition(
     "micro_wake_word.model_is_enabled",
-    ModelIsEnabledCondition,
     MICRO_WAKE_WORLD_MODEL_ACTION_SCHEMA,
+    "is_enabled()",
 )
-async def model_action(config, action_id, template_arg, args):
-    parent = await cg.get_variable(config[CONF_ID])
-    return cg.new_Pvariable(action_id, template_arg, parent)

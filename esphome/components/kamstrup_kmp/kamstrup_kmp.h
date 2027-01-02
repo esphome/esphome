@@ -4,6 +4,8 @@
 #include "esphome/components/sensor/sensor.h"
 #include "esphome/components/uart/uart.h"
 #include "esphome/core/component.h"
+#include "esphome/core/helpers.h"
+#include "esphome/core/string_ref.h"
 
 namespace esphome::kamstrup_kmp {
 
@@ -47,6 +49,7 @@ namespace esphome::kamstrup_kmp {
     Units are set using the regular Sensor config in the user yaml. However,
     KMP does also send the correct unit with every value. When DEBUG logging
     is enabled, the received value with the received unit are logged.
+    Heat energy is converted from the received unit to the configured one.
 
     Acknowledgement:
     This interface was inspired by:
@@ -63,46 +66,27 @@ static const uint16_t CMD_TEMP_DIFF = 0x0059;
 static const uint16_t CMD_FLOW = 0x004A;
 static const uint16_t CMD_VOLUME = 0x0044;
 
-// KMP units
-static const char *const UNITS[] = {
-    "",      "Wh",   "kWh",  "MWh",   "GWh",     "J",       "kJ",       "MJ",       "GJ",       "Cal",
-    "kCal",  "Mcal", "Gcal", "varh",  "kvarh",   "Mvarh",   "Gvarh",    "VAh",      "kVAh",     "MVAh",
-    "GVAh",  "kW",   "kW",   "MW",    "GW",      "kvar",    "kvar",     "Mvar",     "Gvar",     "VA",
-    "kVA",   "MVA",  "GVA",  "V",     "A",       "kV",      "kA",       "C",        "K",        "l",
-    "m3",    "l/h",  "m3/h", "m3xC",  "ton",     "ton/h",   "h",        "hh:mm:ss", "yy:mm:dd", "yyyy:mm:dd",
-    "mm:dd", "",     "bar",  "RTC",   "ASCII",   "m3 x 10", "ton x 10", "GJ x 10",  "minutes",  "Bitfield",
-    "s",     "ms",   "days", "RTC-Q", "Datetime"};
+/// Convert a heat energy value from the meter's KMP unit code to the sensor's configured unit
+float convert_heat_energy(float value, uint8_t unit_idx, StringRef target_unit);
 
 class KamstrupKMPComponent final : public PollingComponent, public uart::UARTDevice {
  public:
-  void set_heat_energy_sensor(sensor::Sensor *sensor) { this->heat_energy_sensor_ = sensor; }
-  void set_power_sensor(sensor::Sensor *sensor) { this->power_sensor_ = sensor; }
-  void set_temp1_sensor(sensor::Sensor *sensor) { this->temp1_sensor_ = sensor; }
-  void set_temp2_sensor(sensor::Sensor *sensor) { this->temp2_sensor_ = sensor; }
-  void set_temp_diff_sensor(sensor::Sensor *sensor) { this->temp_diff_sensor_ = sensor; }
-  void set_flow_sensor(sensor::Sensor *sensor) { this->flow_sensor_ = sensor; }
-  void set_volume_sensor(sensor::Sensor *sensor) { this->volume_sensor_ = sensor; }
+  SUB_SENSORS((heat_energy, "Heat Energy"), (power, "Power"), (temp1, "Temperature 1"), (temp2, "Temperature 2"),
+              (temp_diff, "Temperature Difference"), (flow, "Flow"), (volume, "Volume"))
   void dump_config() override;
   void update() override;
   void loop() override;
+  SLOT_LIST_REQUIRES(KAMSTRUP_KMP_CUSTOM_SENSOR_COUNT)
   void add_custom_sensor(sensor::Sensor *sensor, uint16_t command) {
-    this->custom_sensors_.push_back(sensor);
-    this->custom_commands_.push_back(command);
+    this->custom_sensors_.push_back({sensor, command});
   }
 
  protected:
-  // Sensors
-  sensor::Sensor *heat_energy_sensor_{nullptr};
-  sensor::Sensor *power_sensor_{nullptr};
-  sensor::Sensor *temp1_sensor_{nullptr};
-  sensor::Sensor *temp2_sensor_{nullptr};
-  sensor::Sensor *temp_diff_sensor_{nullptr};
-  sensor::Sensor *flow_sensor_{nullptr};
-  sensor::Sensor *volume_sensor_{nullptr};
-
-  // Custom sensors and commands
-  std::vector<sensor::Sensor *> custom_sensors_;
-  std::vector<uint16_t> custom_commands_;
+  struct CustomSensor {
+    sensor::Sensor *sensor;
+    uint16_t command;
+  };
+  [[no_unique_address]] SlotList<CustomSensor, KAMSTRUP_KMP_CUSTOM_SENSOR_COUNT> custom_sensors_;
 
   // Command queue
   std::queue<uint16_t> command_queue_;
@@ -114,7 +98,6 @@ class KamstrupKMPComponent final : public PollingComponent, public uart::UARTDev
   // Sends a message to the meter. A prefix/suffix and CRC are added
   void send_message_(const uint8_t *msg, int msg_len);
   // Clears and data that might be in the UART Rx buffer
-  void clear_uart_rx_buffer_();
   // Reads and validates the response to a send command
   void read_command_(uint16_t command);
   // Parses a received message

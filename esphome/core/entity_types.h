@@ -11,7 +11,7 @@
 //
 // Excluded from this list (handled manually):
 //   - devices/areas: not entities
-//   - serial_proxy: custom register logic, no by-key lookup
+//   - serial_proxy: not an entity, no by-key lookup (app_lists SERIAL_PROXY list)
 
 #ifndef ENTITY_TYPE_
 #error "ENTITY_TYPE_(type, singular, plural, count, upper) must be defined before including entity_types.h"
@@ -30,6 +30,10 @@ ENTITY_CONTROLLER_TYPE_(cover::Cover, cover, covers, ESPHOME_ENTITY_COVER_COUNT,
 #endif
 #ifdef USE_FAN
 ENTITY_CONTROLLER_TYPE_(fan::Fan, fan, fans, ESPHOME_ENTITY_FAN_COUNT, FAN, fan_update)
+#endif
+#ifdef USE_HUMIDIFIER
+ENTITY_CONTROLLER_TYPE_(humidifier::Humidifier, humidifier, humidifiers, ESPHOME_ENTITY_HUMIDIFIER_COUNT, HUMIDIFIER,
+                        humidifier_update)
 #endif
 #ifdef USE_LIGHT
 ENTITY_CONTROLLER_TYPE_(light::LightState, light, lights, ESPHOME_ENTITY_LIGHT_COUNT, LIGHT, light_update)

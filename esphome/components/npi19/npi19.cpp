@@ -5,7 +5,7 @@
 
 namespace esphome::npi19 {
 
-static const char *const TAG = "npi19";
+ESPHOME_LOG_TAG(TAG, "npi19");
 
 static const uint8_t READ_COMMAND = 0xAC;
 
@@ -24,8 +24,7 @@ void NPI19Component::dump_config() {
   ESP_LOGCONFIG(TAG, "NPI19:");
   LOG_I2C_DEVICE(this);
   LOG_UPDATE_INTERVAL(this);
-  LOG_SENSOR("  ", "Raw Pressure", this->raw_pressure_sensor_);
-  LOG_SENSOR("  ", "Temperature", this->temperature_sensor_);
+  LOG_SUB_SENSORS(this);
 }
 
 i2c::ErrorCode NPI19Component::read_(uint16_t &raw_temperature, uint16_t &raw_pressure) {
@@ -44,17 +43,17 @@ i2c::ErrorCode NPI19Component::read_(uint16_t &raw_temperature, uint16_t &raw_pr
   }
 
   // extract top 6 bits of first byte and all bits of second byte for pressure
-  raw_pressure = ((response[0] & 0x3F) << 8) | response[1];
+  raw_pressure = encode_uint16(response[0] & 0x3F, response[1]);
 
   // extract all bytes of 3rd byte and top 3 bits of fourth byte for temperature
-  raw_temperature = (response[2] << 3) | ((response[3] & 0xE0) >> 5);
+  raw_temperature = encode_uint16(response[2], response[3]) >> 5;
 
   return i2c::ERROR_OK;
 }
 
 inline float convert_temperature(uint16_t raw_temperature) {
   /*
-   * Correspondance with Amphenol confirmed the appropriate equation for computing temperature is:
+   * Correspondence with Amphenol confirmed the appropriate equation for computing temperature is:
    * T (°C) =(((((Th*8)+Tl)/2048)*200)-50), where Th is the high (third) byte and Tl is the low (fourth) byte.
    *
    * Tl is actually the upper 3 bits of the fourth data byte; the first 5 (LSBs) must be masked out.
@@ -92,10 +91,8 @@ void NPI19Component::update() {
 
   ESP_LOGD(TAG, "Got raw pressure=%d, temperature=%.1f°C", raw_pressure, temperature);
 
-  if (this->temperature_sensor_ != nullptr)
-    this->temperature_sensor_->publish_state(temperature);
-  if (this->raw_pressure_sensor_ != nullptr)
-    this->raw_pressure_sensor_->publish_state(raw_pressure);
+  PUBLISH_STATE(this->temperature_sensor_, temperature);
+  PUBLISH_STATE(this->raw_pressure_sensor_, raw_pressure);
 
   this->status_clear_warning();
 }

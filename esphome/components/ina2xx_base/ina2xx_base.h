@@ -127,15 +127,9 @@ class INA2XX : public PollingComponent {
   void set_shunt_tempco(uint16_t coeff) { this->shunt_tempco_ppm_c_ = coeff; }
   void set_reset_on_boot(bool reset) { this->reset_on_boot_ = reset; }
 
-  void set_shunt_voltage_sensor(sensor::Sensor *sensor) { this->shunt_voltage_sensor_ = sensor; }
-  void set_bus_voltage_sensor(sensor::Sensor *sensor) { this->bus_voltage_sensor_ = sensor; }
-  void set_die_temperature_sensor(sensor::Sensor *sensor) { this->die_temperature_sensor_ = sensor; }
-  void set_current_sensor(sensor::Sensor *sensor) { this->current_sensor_ = sensor; }
-  void set_power_sensor(sensor::Sensor *sensor) { this->power_sensor_ = sensor; }
-  void set_energy_sensor_j(sensor::Sensor *sensor) { this->energy_sensor_j_ = sensor; }
-  void set_energy_sensor_wh(sensor::Sensor *sensor) { this->energy_sensor_wh_ = sensor; }
-  void set_charge_sensor_c(sensor::Sensor *sensor) { this->charge_sensor_c_ = sensor; }
-  void set_charge_sensor_ah(sensor::Sensor *sensor) { this->charge_sensor_ah_ = sensor; }
+  SUB_SENSORS((shunt_voltage, "Shunt Voltage"), (bus_voltage, "Bus Voltage"), (temperature, "Die Temperature"),
+              (current, "Current"), (power, "Power"), (energy_joules, "Energy J"), (energy, "Energy Wh"),
+              (charge_coulombs, "Charge C"), (charge, "Charge Ah"))
 
   void set_model(INAModel model) { this->ina_model_ = model; }
 
@@ -180,20 +174,8 @@ class INA2XX : public PollingComponent {
   float current_lsb_{0};
 
   uint32_t energy_overflows_count_{0};
-  uint32_t charge_overflows_count_{0};
-
-  //
-  // Sensor objects
-  //
-  sensor::Sensor *shunt_voltage_sensor_{nullptr};
-  sensor::Sensor *bus_voltage_sensor_{nullptr};
-  sensor::Sensor *die_temperature_sensor_{nullptr};
-  sensor::Sensor *current_sensor_{nullptr};
-  sensor::Sensor *power_sensor_{nullptr};
-  sensor::Sensor *energy_sensor_j_{nullptr};
-  sensor::Sensor *energy_sensor_wh_{nullptr};
-  sensor::Sensor *charge_sensor_c_{nullptr};
-  sensor::Sensor *charge_sensor_ah_{nullptr};
+  int32_t charge_overflows_count_{0};
+  bool last_charge_negative_{false};
 
   //
   // FSM states

@@ -48,15 +48,6 @@ class LTRAlsPs501Component final : public PollingComponent, public i2c::I2CDevic
   void set_ps_cooldown_time_s(uint16_t time) { this->ps_cooldown_time_s_ = time; }
   void set_ps_gain(PsGain501 gain) { this->ps_gain_ = gain; }
 
-  // Sensors setters
-  //
-  void set_ambient_light_sensor(sensor::Sensor *sensor) { this->ambient_light_sensor_ = sensor; }
-  void set_full_spectrum_counts_sensor(sensor::Sensor *sensor) { this->full_spectrum_counts_sensor_ = sensor; }
-  void set_infrared_counts_sensor(sensor::Sensor *sensor) { this->infrared_counts_sensor_ = sensor; }
-  void set_actual_gain_sensor(sensor::Sensor *sensor) { this->actual_gain_sensor_ = sensor; }
-  void set_actual_integration_time_sensor(sensor::Sensor *sensor) { this->actual_integration_time_sensor_ = sensor; }
-  void set_proximity_counts_sensor(sensor::Sensor *sensor) { this->proximity_counts_sensor_ = sensor; }
-
   template<typename F> void add_on_ps_high_trigger_callback(F &&callback) {
     this->on_ps_high_trigger_callback_.add(std::forward<F>(callback));
   }
@@ -141,22 +132,17 @@ class LTRAlsPs501Component final : public PollingComponent, public i2c::I2CDevic
   uint32_t last_ps_high_trigger_time_{0};
   uint32_t last_ps_low_trigger_time_{0};
 
-  //
-  //   Sensors for publishing data
-  //
-  sensor::Sensor *infrared_counts_sensor_{nullptr};          // direct reading CH1, infrared only
-  sensor::Sensor *full_spectrum_counts_sensor_{nullptr};     // direct reading CH0, infrared + visible light
-  sensor::Sensor *ambient_light_sensor_{nullptr};            // calculated lux
-  sensor::Sensor *actual_gain_sensor_{nullptr};              // actual gain of reading
-  sensor::Sensor *actual_integration_time_sensor_{nullptr};  // actual integration time
-  sensor::Sensor *proximity_counts_sensor_{nullptr};         // proximity sensor
+  SUB_SENSORS((ambient_light, "ALS calculated lux"), (full_spectrum_counts, "CH0 Visible+IR counts"),
+              (infrared_counts, "CH1 Infrared counts"), (actual_gain, "Actual gain"),
+              (actual_integration_time, "Actual integration time"), (ps_counts, "Proximity counts"))
 
+ protected:
   bool is_any_als_sensor_enabled_() const {
     return this->ambient_light_sensor_ != nullptr || this->full_spectrum_counts_sensor_ != nullptr ||
            this->infrared_counts_sensor_ != nullptr || this->actual_gain_sensor_ != nullptr ||
            this->actual_integration_time_sensor_ != nullptr;
   }
-  bool is_any_ps_sensor_enabled_() const { return this->proximity_counts_sensor_ != nullptr; }
+  bool is_any_ps_sensor_enabled_() const { return this->ps_counts_sensor_ != nullptr; }
 
   CallbackManager<void()> on_ps_high_trigger_callback_;
   CallbackManager<void()> on_ps_low_trigger_callback_;

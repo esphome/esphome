@@ -3,6 +3,7 @@
 #include <zephyr/kernel.h>
 #include <bluetooth/services/nus.h>
 #include "esphome/core/log.h"
+#include "esphome/core/helpers.h"
 #ifdef USE_LOGGER
 #include "esphome/components/logger/logger.h"
 #include "esphome/core/application.h"
@@ -19,7 +20,7 @@ RING_BUF_DECLARE(global_ble_rx_ring_buf, ESPHOME_BLE_NUS_RX_RING_BUFFER_SIZE);
 #endif
 // NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
 
-static const char *const TAG = "ble_nus";
+ESPHOME_LOG_TAG(TAG, "ble_nus");
 
 void BLENUS::write_array(const uint8_t *data, size_t len) {
   if (atomic_get(&this->tx_status_) == TX_DISABLED) {
@@ -188,10 +189,7 @@ void BLENUS::setup() {
   global_ble_nus = this;
 #ifdef USE_LOGGER
   if (logger::global_logger != nullptr && this->expose_log_) {
-    logger::global_logger->add_log_callback(
-        this, [](void *self, uint8_t level, const char *tag, const char *message, size_t message_len) {
-          static_cast<BLENUS *>(self)->on_log(level, tag, message, message_len);
-        });
+    logger::global_logger->add_log_callback(bind_method<&BLENUS::on_log>(this));
   }
 #endif
 }

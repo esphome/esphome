@@ -1,48 +1,31 @@
 #pragma once
 
 #include "esphome/core/defines.h"
-#ifdef USE_WEBSERVER
-#include "esphome/core/component.h"
-#include "esphome/core/component_iterator.h"
-namespace esphome::web_server_idf {
-#ifdef USE_ESP32
-class AsyncEventSource;
-#endif
-}  // namespace esphome::web_server_idf
+#if defined(USE_WEBSERVER) && (defined(USE_ESP32) || defined(USE_ARDUINO))
+
+#include <cstdint>
 
 namespace esphome::web_server {
 
-#if !defined(USE_ESP32) && defined(USE_ARDUINO)
-class DeferredUpdateEventSource;
-#endif
-class WebServer;
+// The /events session the iterator lists entities to
+class AsyncEventSourceResponse;
 
-class ListEntitiesIterator final : public ComponentIterator {
+/// Sends the full state of every entity to one /events session, one entity per step, from a table in web_server.cpp.
+class ListEntitiesIterator final {
  public:
-#ifdef USE_ESP32
-  ListEntitiesIterator(const WebServer *ws, esphome::web_server_idf::AsyncEventSource *es);
-#elif defined(USE_ARDUINO)
-  ListEntitiesIterator(const WebServer *ws, DeferredUpdateEventSource *es);
-#endif
+  explicit ListEntitiesIterator(AsyncEventSourceResponse *session) : session_(session) {}
 
-// Entity overrides (generated from entity_types.h).
-// Implementations live in list_entities.cpp.
-// NOLINTBEGIN(bugprone-macro-parentheses)
-#define ENTITY_TYPE_(type, singular, plural, count, upper) bool on_##singular(type *obj) override;
-#define ENTITY_CONTROLLER_TYPE_(type, singular, plural, count, upper, callback) \
-  ENTITY_TYPE_(type, singular, plural, count, upper)
-#include "esphome/core/entity_types.h"
-#undef ENTITY_TYPE_
-#undef ENTITY_CONTROLLER_TYPE_
-  // NOLINTEND(bugprone-macro-parentheses)
+  void begin();
+  /// Send the next entity, if any; a type change or a skipped internal entity takes a step too.
+  void advance(bool include_internal);
+  bool completed() const { return this->domain_ == DOMAIN_NONE; }
 
  protected:
-  const WebServer *web_server_;
-#ifdef USE_ESP32
-  esphome::web_server_idf::AsyncEventSource *events_;
-#elif USE_ARDUINO
-  DeferredUpdateEventSource *events_;
-#endif
+  static constexpr uint8_t DOMAIN_NONE = 0xFF;
+
+  AsyncEventSourceResponse *session_;
+  uint16_t at_{0};
+  uint8_t domain_{DOMAIN_NONE};
 };
 
 }  // namespace esphome::web_server

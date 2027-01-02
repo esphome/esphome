@@ -4,7 +4,7 @@
 
 namespace esphome::rdm6300 {
 
-static const char *const TAG = "rdm6300";
+ESPHOME_LOG_TAG(TAG, "rdm6300");
 
 static const uint8_t RDM6300_START_BYTE = 0x02;
 static const uint8_t RDM6300_END_BYTE = 0x03;
@@ -39,9 +39,7 @@ void rdm6300::RDM6300Component::loop() {
       ESP_LOGW(TAG, "Invalid end byte from RDM6300!");
       this->read_state_ = RDM6300_STATE_WAITING_FOR_START;
     } else {
-      uint8_t checksum = 0;
-      for (uint8_t i = 0; i < 5; i++)
-        checksum ^= this->buffer_[i];
+      const uint8_t checksum = xor_bytes(this->buffer_, 5);
       this->read_state_ = RDM6300_STATE_WAITING_FOR_START;
       if (checksum != this->buffer_[5]) {
         ESP_LOGW(TAG, "Checksum from RDM6300 doesn't match! (0x%02X!=0x%02X)", checksum, this->buffer_[5]);
@@ -50,13 +48,13 @@ void rdm6300::RDM6300Component::loop() {
         this->status_clear_warning();
         const uint32_t result = encode_uint32(this->buffer_[1], this->buffer_[2], this->buffer_[3], this->buffer_[4]);
         bool report = result != last_id_;
-        for (auto *card : this->cards_) {
-          if (card->process(result)) {
-            report = false;
-          }
-        }
-        for (auto *trig : this->triggers_)
-          trig->process(result);
+#ifdef USE_RDM6300_CARDS_PUBLISHER
+        if (this->cards_publisher_ != nullptr && this->cards_publisher_(result))
+          report = false;
+#endif
+#ifdef RDM6300_ON_TAG_COUNT
+        this->tag_automations_.trigger(result);
+#endif
 
         if (report) {
           ESP_LOGD(TAG, "Found new tag with ID %" PRIu32, result);

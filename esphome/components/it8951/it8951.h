@@ -1,12 +1,9 @@
 #pragma once
 
 #include <cstddef>
-#include <utility>
-#include <vector>
 
 #include "esphome/components/display/display.h"
 #include "esphome/components/spi/spi.h"
-#include "esphome/core/automation.h"
 #include "esphome/core/component.h"
 #include "esphome/core/helpers.h"
 
@@ -16,59 +13,7 @@ namespace esphome::it8951 {
 
 using namespace display;
 
-// --- Bounded op queue --------------------------------------------------------
-// Fixed-capacity ring buffer used by the loop scheduler. Replaces std::deque
-// to comply with ESPHome's STL container guidelines (std::deque allocates in
-// 512-byte blocks regardless of element size). Size analysis: the deepest
-// observed scenario is UPDATE_REFRESH (10 enqueued ops) + CHECK_LUT_IDLE's
-// 5 push_front rescheduling = 14 simultaneous entries. We use 32 for a
-// comfortable margin while keeping RAM cost low (~192 bytes per instance vs
-// 512+ bytes for std::deque).
-template<typename T, size_t N> class StaticOpQueue {
- public:
-  bool empty() const { return this->count_ == 0; }
-  size_t size() const { return this->count_; }
-  static constexpr size_t capacity() { return N; }
-
-  bool push_back(const T &value) {
-    if (this->count_ >= N)
-      return false;
-    this->data_[(this->head_ + this->count_) % N] = value;
-    ++this->count_;
-    return true;
-  }
-
-  bool push_front(const T &value) {
-    if (this->count_ >= N)
-      return false;
-    this->head_ = (this->head_ + N - 1) % N;
-    this->data_[this->head_] = value;
-    ++this->count_;
-    return true;
-  }
-
-  void pop_front() {
-    if (this->count_ == 0)
-      return;
-    this->head_ = (this->head_ + 1) % N;
-    --this->count_;
-  }
-
-  const T &front() const { return this->data_[this->head_]; }
-  T &front() { return this->data_[this->head_]; }
-
-  void clear() {
-    this->head_ = 0;
-    this->count_ = 0;
-  }
-
- private:
-  T data_[N]{};
-  size_t head_{0};
-  size_t count_{0};
-};
-
-// Op queue capacity. See StaticOpQueue comment for sizing analysis.
+// Deepest observed: UPDATE_REFRESH (10 ops) + 5 CHECK_LUT_IDLE reschedules = 14; 32 for margin
 static constexpr size_t OP_QUEUE_SIZE = 32;
 
 // --- Op queue ---------------------------------------------------------------
@@ -135,6 +80,9 @@ enum class Phase : uint8_t {
   UPDATE_TRANSFER,  // one LD_IMG_AREA, time-sliced row streaming, one LD_IMG_END
   UPDATE_REFRESH,   // wait LUT idle, optionally enable 1bpp, send DPY_BUF_AREA
   UPDATE_SLEEP,     // optional deep sleep
+  // Shutdown flow
+  SHUTDOWN_WAIT,  // wait for the panel refresh to end, then put the controller to sleep
+  SHUTDOWN_DONE,
 };
 
 class IT8951Display : public Display,
@@ -150,13 +98,15 @@ class IT8951Display : public Display,
   void setup() override;
   void loop() override;
   void dump_config() override;
-  void on_safe_shutdown() override;
+  bool teardown() override;
+  void on_powerdown() override;
   float get_setup_priority() const override { return setup_priority::PROCESSOR; }
 
   // --- Config setters (called from generated code) ---
   void set_reset_pin(GPIOPin *pin) { this->reset_pin_ = pin; }
   void set_busy_pin(GPIOPin *pin) { this->busy_pin_ = pin; }
-  void set_enable_pins(std::vector<GPIOPin *> pins) { this->enable_pins_ = std::move(pins); }
+  // GPIOs driven high during setup to power on the panel.
+  SLOT_LIST(GPIOPin, enable_pins_, register_enable_pin, IT8951_ENABLE_PIN_COUNT)
   void set_reset_duration(uint32_t ms) { this->reset_duration_ = ms; }
   void set_full_update_every(uint8_t n) {
     this->full_update_every_ = n;
@@ -197,15 +147,17 @@ class IT8951Display : public Display,
   void fill(Color color) override;
   void clear() override { this->fill(Color::WHITE); }
   void draw_pixel_at(int x, int y, Color color) override;
+  int get_width() override { return (this->effective_transform_ & TRANSFORM_SWAP_XY) ? this->height_ : this->width_; }
+  int get_height() override { return (this->effective_transform_ & TRANSFORM_SWAP_XY) ? this->width_ : this->height_; }
+  bool pixel_axes_swapped() const override { return this->effective_transform_ & TRANSFORM_SWAP_XY; }
+
+ protected:
   // Bulk pixel blit (used by LVGL and image rendering). Overridden to write
   // straight into the framebuffer, avoiding the base class's per-pixel
   // draw_pixel_at overhead (watchdog feed, clipping test, dirty-box clamps).
-  void draw_pixels_at(int x_start, int y_start, int w, int h, const uint8_t *ptr, ColorOrder order,
-                      ColorBitness bitness, bool big_endian, int x_offset, int y_offset, int x_pad) override;
-  int get_width() override { return (this->effective_transform_ & TRANSFORM_SWAP_XY) ? this->height_ : this->width_; }
-  int get_height() override { return (this->effective_transform_ & TRANSFORM_SWAP_XY) ? this->width_ : this->height_; }
+  void draw_pixels_internal(int x_start, int y_start, int w, int h, const uint8_t *ptr, ColorBitness bitness,
+                            bool big_endian, int x_offset, int y_offset, int x_pad) override;
 
- protected:
   int get_height_internal() override { return this->height_; }
   int get_width_internal() override { return this->width_; }
 
@@ -237,6 +189,7 @@ class IT8951Display : public Display,
   void enqueue_(OpType type, uint16_t a = 0, uint16_t b = 0);
   void prepend_(OpType type, uint16_t a = 0, uint16_t b = 0);
   bool is_busy_() const;
+  void run_next_op_();
   void process_op_(const Op &op);
   void advance_phase_();
   void set_phase_(Phase next);
@@ -267,6 +220,7 @@ class IT8951Display : public Display,
   void enqueue_update_transfer_();
   void enqueue_update_refresh_();
   void enqueue_update_sleep_();
+  void enqueue_lut_idle_poll_();
 
   bool prepare_update_region_(UpdateMode &mode);
 
@@ -276,7 +230,7 @@ class IT8951Display : public Display,
   // --- State ---
   static constexpr uint32_t BUSY_TIMEOUT_MS = 5000;
 
-  StaticOpQueue<Op, OP_QUEUE_SIZE> queue_;
+  StaticRingBuffer<Op, OP_QUEUE_SIZE> queue_;
   Phase phase_{Phase::IDLE};
   uint32_t delay_until_{0};
   uint32_t phase_started_at_{0};
@@ -331,8 +285,6 @@ class IT8951Display : public Display,
   UpdateMode default_update_mode_{UPDATE_MODE_NONE};
   GPIOPin *reset_pin_{nullptr};
   GPIOPin *busy_pin_{nullptr};
-  // GPIOs driven high during setup to power on the panel (empty if unused).
-  std::vector<GPIOPin *> enable_pins_;
 
   // Dirty region (pixel coordinates of bounding box of changes since last update)
   uint16_t x_low_{0}, y_low_{0}, x_high_{0}, y_high_{0};
@@ -348,26 +300,6 @@ class IT8951Display : public Display,
   // read after reset; the original driver retried up to 3 times with 100ms
   // between attempts).
   uint8_t dev_info_attempts_{0};
-};
-
-// --- Automation action ---
-template<typename... Ts> class IT8951UpdateAction : public Action<Ts...> {
- public:
-  explicit IT8951UpdateAction(IT8951Display *display) : display_(display) {}
-  TEMPLATABLE_VALUE(UpdateMode, mode)
-
- protected:
-  void play(const Ts &...x) override {
-    if (!this->display_->is_ready())
-      return;
-    if (this->mode_.has_value()) {
-      this->display_->update_mode(this->mode_.value(x...));
-    } else {
-      this->display_->update();
-    }
-  }
-
-  IT8951Display *display_;
 };
 
 }  // namespace esphome::it8951

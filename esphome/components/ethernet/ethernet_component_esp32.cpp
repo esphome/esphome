@@ -2,6 +2,7 @@
 
 #if defined(USE_ETHERNET) && defined(USE_ESP32)
 
+#include "esphome/components/network/util.h"
 #include "esphome/core/application.h"
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
@@ -10,6 +11,17 @@
 #include <lwip/dns.h>
 #include <cinttypes>
 #include "esp_event.h"
+#include <esp_task.h>
+#include <esp_netif_net_stack.h>
+#include <lwip/netif.h>
+#if USE_NETWORK_IPV6
+#if !USE_NETWORK_IPV4
+#include <lwip/dhcp6.h>
+#endif
+#endif
+#ifdef USE_PSRAM
+#include <esp_psram.h>
+#endif
 
 // IDF 6.0 moved per-chip PHY/MAC drivers to the Espressif Component Registry;
 // they are no longer included via esp_eth.h and need explicit includes.
@@ -38,6 +50,10 @@
 #include "esp_eth_mac_dm9051.h"
 #include "esp_eth_phy_dm9051.h"
 #endif
+#ifdef USE_ETHERNET_KSZ8851SNL
+#include "esp_eth_mac_ksz8851snl.h"
+#include "esp_eth_phy_ksz8851snl.h"
+#endif
 #endif  // ESP_IDF_VERSION >= 6.0.0
 
 // LAN867x header exists on all IDF versions (external component since IDF 5.3)
@@ -56,6 +72,12 @@
 #include "esp_eth_phy_ch390.h"
 #endif
 
+#ifdef USE_ETHERNET_TCP_WINDOW_LIMIT
+#include <lwip/prot/tcp.h>
+#include <lwip/tcp.h>
+#include "ethernet_lwip_hooks.h"
+#endif
+
 #ifdef USE_ETHERNET_SPI
 #include <driver/gpio.h>
 #include <driver/spi_master.h>
@@ -66,10 +88,55 @@
 
 namespace esphome::ethernet {
 
-static const char *const TAG = "ethernet";
+ESPHOME_LOG_TAG(TAG, "ethernet");
 
 // PHY register size for hex logging
 static constexpr size_t PHY_REG_SIZE = 2;
+
+// Dual wifi + ethernet SPI builds: the one place internal RAM is short and lwip's other buffers are
+// already in PSRAM. Not with L2 TAP, whose filter lives in the glue's input path this replaces.
+#if defined(USE_PSRAM) && defined(USE_ETHERNET_SPI) && defined(USE_WIFI) && !defined(CONFIG_ESP_NETIF_L2_TAP)
+#define USE_ETHERNET_RX_PSRAM
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables) - reported by dump_config()
+static bool rx_psram_installed = false;
+
+// ESP-IDF ethernet drivers malloc() every received frame in internal RAM, where it stays until lwIP
+// hands it to the application. Move it to PSRAM; if that fails the frame is passed on where it is.
+static esp_err_t eth_input_to_psram(esp_eth_handle_t handle, uint8_t *buffer, uint32_t length, void *priv) {
+  auto *copy = static_cast<uint8_t *>(heap_caps_malloc(length, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+  if (copy != nullptr) {
+    memcpy(copy, buffer, length);
+    free(buffer);  // NOLINT(cppcoreguidelines-no-malloc) - allocated by the driver with malloc()
+    buffer = copy;
+  } else {
+    static bool warned = false;  // once, this runs per frame in the driver's task
+    if (!warned) {
+      warned = true;
+      ESP_LOGW(TAG, "PSRAM allocation failed, frame kept in internal RAM (reported once)");
+    }
+  }
+  return esp_netif_receive(static_cast<esp_netif_t *>(priv), buffer, length, nullptr);
+}
+#endif
+
+#ifdef USE_ETHERNET_TCP_WINDOW_LIMIT
+// Written and read only on lwIP's TCP/IP task
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
+static struct netif *tcp_window_limited_netif = nullptr;
+
+static bool tcp_pcb_on_netif(const struct tcp_pcb *pcb, struct netif *netif) {
+#if LWIP_IPV6
+  if (IP_IS_V6(&pcb->local_ip)) {
+    return netif_get_ip6_addr_match(netif, ip_2_ip6(&pcb->local_ip)) >= 0;
+  }
+#endif
+#if LWIP_IPV4
+  return ip4_addr_eq(ip_2_ip4(&pcb->local_ip), netif_ip4_addr(netif));
+#else
+  return false;
+#endif
+}
+#endif
 
 void EthernetComponent::log_error_and_mark_failed_(esp_err_t err, const char *message) {
   ESP_LOGE(TAG, "%s: (%d) %s", message, err, esp_err_to_name(err));
@@ -89,11 +156,33 @@ void EthernetComponent::log_error_and_mark_failed_(esp_err_t err, const char *me
   }
 
 void EthernetComponent::loop() {
+  // A queued restart waits for STOP, which wakes the loop; until then a late DISCONNECTED or GOT_IP must not
+  // drive the state machine
+  if (this->pending_enable_ && this->driver_stopped_.load(std::memory_order_relaxed) == 0) {
+    this->disable_loop();
+    return;
+  }
   const uint32_t now = App.get_loop_component_start_time();
+
+#ifdef USE_ETHERNET_IP_STATE_LISTENERS
+  // The IP events arrive on the event task; the listeners publish states, so notify them here
+  if (this->ip_state_pending_.load(std::memory_order_acquire) != 0) {
+    this->ip_state_pending_.store(0, std::memory_order_relaxed);
+    this->notify_ip_state_listeners_();
+  }
+#endif
+
+  const bool link_up = this->link_up_.load(std::memory_order_relaxed);
+  if (link_up && !this->link_was_up_) {
+    // Give DHCP a full window after the link comes up before the timeout below restarts it
+    this->connect_begin_ = now;
+  }
+  this->link_was_up_ = link_up;
 
   switch (this->state_) {
     case EthernetComponentState::STOPPED:
-      if (this->started_) {
+      // A failed driver start can post START before its cleanup posts STOP.
+      if (!this->disabled_ && this->started_) {
         ESP_LOGI(TAG, "Starting connection");
         this->state_ = EthernetComponentState::CONNECTING;
         this->start_connect_();
@@ -111,11 +200,21 @@ void EthernetComponent::loop() {
         this->dump_connect_params_();
         this->status_clear_warning();
 #ifdef USE_ETHERNET_CONNECT_TRIGGER
-        this->connect_trigger_.trigger();
+        // Safe mode skips the setters, so the slots can be null
+        if (this->on_connect_ != nullptr)
+          this->on_connect_();
 #endif
+        this->notify_connect_state_listeners_(true);
       } else if (now - this->connect_begin_ > 15000) {
-        ESP_LOGW(TAG, "Connecting failed; reconnecting");
-        this->start_connect_();
+        if (link_up) {
+          ESP_LOGW(TAG, "Connecting failed; reconnecting");
+          this->start_connect_();
+        } else {
+          // Restarting DHCP without a link only empties lwIP's DNS servers (espressif/esp-idf#19082);
+          // the DHCP client already running resumes when the link comes up.
+          ESP_LOGD(TAG, "Connecting failed: no link");
+          this->connect_begin_ = now;
+        }
       }
       break;
     case EthernetComponentState::CONNECTED:
@@ -123,15 +222,19 @@ void EthernetComponent::loop() {
         ESP_LOGI(TAG, "Stopped connection");
         this->state_ = EthernetComponentState::STOPPED;
 #ifdef USE_ETHERNET_DISCONNECT_TRIGGER
-        this->disconnect_trigger_.trigger();
+        if (this->on_disconnect_ != nullptr)
+          this->on_disconnect_();
 #endif
+        this->notify_connect_state_listeners_(false);
       } else if (!this->connected_) {
         ESP_LOGW(TAG, "Connection lost; reconnecting");
         this->state_ = EthernetComponentState::CONNECTING;
         this->start_connect_();
 #ifdef USE_ETHERNET_DISCONNECT_TRIGGER
-        this->disconnect_trigger_.trigger();
+        if (this->on_disconnect_ != nullptr)
+          this->on_disconnect_();
 #endif
+        this->notify_connect_state_listeners_(false);
       } else {
         this->finish_connect_();
         // When connected and stable, disable the loop to save CPU cycles
@@ -139,6 +242,60 @@ void EthernetComponent::loop() {
       }
       break;
   }
+
+  // After the state machine, so an on_disconnect action can cancel or replace the pending enable
+  if (this->pending_enable_) {
+    this->pending_enable_(this);
+  }
+}
+
+void EthernetComponent::enable() {
+  if (!this->disabled_)
+    return;
+  if (!this->is_driver_stopped() || this->state_ != EthernetComponentState::STOPPED) {
+    this->pending_enable_ = [](EthernetComponent *component) { component->enable(); };
+    this->enable_loop();
+    return;
+  }
+  this->pending_enable_ = nullptr;
+
+  ESP_LOGD(TAG, "Enabling");
+#ifdef USE_ETHERNET_LINK_DETECT_TRIGGER
+  this->stop_link_detect_();
+#endif
+  this->ethernet_lazy_init_();
+  if (!this->ethernet_initialized_) {
+    ESP_LOGE(TAG, "Cannot enable - init failed");
+    return;
+  }
+  this->connected_ = false;
+  this->started_ = false;
+  this->driver_stopped_.store(0, std::memory_order_relaxed);
+  const esp_err_t err = esp_eth_start(this->eth_handle_);
+  if (err != ESP_OK) {
+    ESP_LOGE(TAG, "esp_eth_start failed: %s", esp_err_to_name(err));
+    // A failed start may leave the driver's state changed. Only STOP delivery permits another start.
+    if (!this->stop_driver_()) {
+      ESP_LOGE(TAG, "Start cleanup failed; Ethernet restart requires reboot");
+    }
+    return;
+  }
+  this->disabled_ = false;
+  // The ETH_EVENT_START handler will set started_=true; the loop state machine
+  // will then drive the STOPPED -> CONNECTING -> CONNECTED transitions.
+  this->enable_loop();
+}
+
+void EthernetComponent::disable() {
+  this->pending_enable_ = nullptr;
+  if (this->disabled_)
+    return;
+
+  ESP_LOGD(TAG, "Disabling");
+  if (!this->stop_driver_())
+    return;
+  this->disabled_ = true;
+  // ETH_EVENT_STOP will clear started_; loop() will transition to STOPPED.
 }
 
 void EthernetComponent::setup() {
@@ -153,13 +310,69 @@ void EthernetComponent::setup() {
       // lazy_init bailed early via ESPHL_ERROR_CHECK or mark_failed; nothing more to do.
       return;
     }
+    this->driver_stopped_.store(0, std::memory_order_relaxed);
     esp_err_t err = esp_eth_start(this->eth_handle_);
     ESPHL_ERROR_CHECK(err, "ETH start error");
   } else {
     ESP_LOGCONFIG(TAG, "Skipping init (enable_on_boot: false)");
     this->disabled_ = true;
+#ifdef USE_ETHERNET_LINK_DETECT_TRIGGER
+    this->start_link_detect_();
+#endif
   }
 }
+
+#ifdef USE_ETHERNET_LINK_DETECT_TRIGGER
+static constexpr uint32_t LINK_DETECT_INTERVAL_ID = 0;
+static constexpr uint32_t LINK_DETECT_INTERVAL_MS = 2000;
+
+void EthernetComponent::start_link_detect_() {
+  if (this->reset_pin_ >= 0) {
+    // The driver normally releases reset during its init; without it the PHY would stay held.
+    gpio_config_t io_conf = {};
+    io_conf.mode = GPIO_MODE_OUTPUT;
+    io_conf.pin_bit_mask = 1ULL << this->reset_pin_;
+    gpio_config(&io_conf);
+    gpio_set_level(static_cast<gpio_num_t>(this->reset_pin_), 1);
+  }
+  bool started = false;
+#if defined(USE_ETHERNET_W5500)
+  started = w5500_link_probe_start(this->spi_parent_->get_interface(), this->cs_pin_, this->clock_speed_);
+#endif
+  if (!started) {
+    ESP_LOGW(TAG, "Link detection unavailable: could not add SPI device");
+    return;
+  }
+  this->link_detected_ = false;
+  this->set_interval(LINK_DETECT_INTERVAL_ID, LINK_DETECT_INTERVAL_MS, [this]() {
+    bool link_up = false;
+    bool read_ok = false;
+#if defined(USE_ETHERNET_W5500)
+    read_ok = w5500_link_probe_read(link_up);
+#endif
+    if (!read_ok && !this->link_detect_read_failed_) {
+      ESP_LOGW(TAG, "Link detection read failed");
+    }
+    this->link_detect_read_failed_ = !read_ok;
+    if (!read_ok)
+      return;
+    const bool rising = link_up && !this->link_detected_;
+    this->link_detected_ = link_up;
+    if (rising) {
+      ESP_LOGD(TAG, "Link detected while disabled");
+      if (this->on_link_detected_ != nullptr)
+        this->on_link_detected_();
+    }
+  });
+}
+
+void EthernetComponent::stop_link_detect_() {
+  this->cancel_interval(LINK_DETECT_INTERVAL_ID);
+#if defined(USE_ETHERNET_W5500)
+  w5500_link_probe_stop();
+#endif
+}
+#endif  // USE_ETHERNET_LINK_DETECT_TRIGGER
 
 void EthernetComponent::ethernet_lazy_init_() {
   if (this->ethernet_initialized_)
@@ -208,6 +421,10 @@ void EthernetComponent::ethernet_lazy_init_() {
   // Init MAC and PHY configs to default
   eth_phy_config_t phy_config = ETH_PHY_DEFAULT_CONFIG();
   eth_mac_config_t mac_config = ETH_MAC_DEFAULT_CONFIG();
+#ifdef USE_ESP32_PICOLIBC_STACK_TRIM
+  // IDF's literal 4096 B default is sized for newlib's printf; picolibc needs about 1 KB less per log call
+  mac_config.rx_task_stack_size -= TASK_EXTRA_STACK_SIZE;
+#endif
 
 #ifdef USE_ETHERNET_SPI  // Configure SPI interface and Ethernet driver for specific SPI module
   spi_device_interface_config_t devcfg = {
@@ -235,22 +452,20 @@ void EthernetComponent::ethernet_lazy_init_() {
   eth_enc28j60_config_t enc28j60_config = ETH_ENC28J60_DEFAULT_CONFIG(host, &devcfg);
 #elif defined(USE_ETHERNET_CH390)
   eth_ch390_config_t ch390_config = ETH_CH390_DEFAULT_CONFIG(host, &devcfg);
+#elif defined(USE_ETHERNET_KSZ8851SNL)
+  eth_ksz8851snl_config_t ksz8851snl_config = ETH_KSZ8851SNL_DEFAULT_CONFIG(host, &devcfg);
 #endif
 
 #if defined(USE_ETHERNET_W5500)
-  w5500_config.int_gpio_num = this->interrupt_pin_;
-#ifdef USE_ETHERNET_SPI_POLLING_SUPPORT
-  w5500_config.poll_period_ms = this->polling_interval_;
-#endif
+  w5500_config_base(w5500_config).int_gpio_num = this->interrupt_pin_;
+  w5500_config_base(w5500_config).poll_period_ms = this->polling_interval_;
   // Install the custom SPI driver that offloads the bulk RX/TX frame transfers off the busy-wait
   // path. w5500_config (and the devcfg it references) outlives esp_eth_mac_new_w5500() below, which
   // runs the driver's init().
   install_w5500_async_spi(w5500_config);
 #elif defined(USE_ETHERNET_DM9051)
   dm9051_config.int_gpio_num = this->interrupt_pin_;
-#ifdef USE_ETHERNET_SPI_POLLING_SUPPORT
   dm9051_config.poll_period_ms = this->polling_interval_;
-#endif
 #elif defined(USE_ETHERNET_ENC28J60)
   // ENC28J60 does not support poll_period_ms. CS must stay asserted for the chip's CS hold
   // time (t10, 210 ns) after the last clock or MAC/MII register reads fail ("wrong chip ID")
@@ -258,9 +473,10 @@ void EthernetComponent::ethernet_lazy_init_() {
   enc28j60_config.int_gpio_num = this->interrupt_pin_;
 #elif defined(USE_ETHERNET_CH390)
   ch390_config.int_gpio_num = this->interrupt_pin_;
-#ifdef USE_ETHERNET_SPI_POLLING_SUPPORT
   ch390_config.poll_period_ms = this->polling_interval_;
-#endif
+#elif defined(USE_ETHERNET_KSZ8851SNL)
+  ksz8851snl_config.int_gpio_num = this->interrupt_pin_;
+  ksz8851snl_config.poll_period_ms = this->polling_interval_;
 #endif
 
   phy_config.phy_addr = this->phy_addr_spi_;
@@ -274,13 +490,8 @@ void EthernetComponent::ethernet_lazy_init_() {
   phy_config.reset_gpio_num = this->power_pin_;
 
   eth_esp32_emac_config_t esp32_emac_config = eth_esp32_emac_default_config();
-#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 3, 0)
   esp32_emac_config.smi_gpio.mdc_num = this->mdc_pin_;
   esp32_emac_config.smi_gpio.mdio_num = this->mdio_pin_;
-#else
-  esp32_emac_config.smi_mdc_gpio_num = this->mdc_pin_;
-  esp32_emac_config.smi_mdio_gpio_num = this->mdio_pin_;
-#endif
   // The RGMII types (GENERIC, YT8531) use the RGMII interface and default GPIO map from
   // eth_esp32_emac_default_config(); writing the RMII clock config would clobber that
   // union, so skip the RMII clock override for them.
@@ -391,6 +602,12 @@ void EthernetComponent::ethernet_lazy_init_() {
       this->phy_ = esp_eth_phy_new_ch390(&phy_config);
       break;
     }
+#elif defined(USE_ETHERNET_KSZ8851SNL)
+    case ETHERNET_TYPE_KSZ8851SNL: {
+      mac = esp_eth_mac_new_ksz8851snl(&ksz8851snl_config, &mac_config);
+      this->phy_ = esp_eth_phy_new_ksz8851snl(&phy_config);
+      break;
+    }
 #endif
 #endif
     default: {
@@ -412,9 +629,11 @@ void EthernetComponent::ethernet_lazy_init_() {
   }
 #endif  // USE_ETHERNET_KSZ8081
 
+#ifdef ESPHOME_ETHERNET_PHY_REGISTER_COUNT
   for (const auto &phy_register : this->phy_registers_) {
     this->write_phy_register_(mac, phy_register);
   }
+#endif
 
 #if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(6, 0, 0)
 #ifdef USE_ETHERNET_GENERIC
@@ -453,6 +672,40 @@ void EthernetComponent::ethernet_lazy_init_() {
   /* attach Ethernet driver to TCP/IP stack */
   err = esp_netif_attach(this->eth_netif_, esp_eth_new_netif_glue(this->eth_handle_));
   ESPHL_ERROR_CHECK(err, "ETH netif attach error");
+#ifdef USE_ETHERNET_RX_PSRAM
+  // The glue frees every receive buffer with free(), so the replacement buffer must come from the heap
+  if (esp_psram_is_initialized()) {
+    err = esp_eth_update_input_path(this->eth_handle_, eth_input_to_psram, this->eth_netif_);
+    rx_psram_installed = err == ESP_OK;
+    if (!rx_psram_installed) {
+      ESP_LOGW(TAG, "PSRAM RX path not installed: %s", esp_err_to_name(err));
+    }
+  }
+#endif
+#ifdef USE_ETHERNET_TCP_WINDOW_LIMIT
+  // Set on lwIP's task: Wi-Fi traffic may already run when ethernet starts late
+  err = esp_netif_tcpip_exec(
+      [](void *ctx) -> esp_err_t {
+        tcp_window_limited_netif = static_cast<struct netif *>(ctx);
+        return ESP_OK;
+      },
+      esp_netif_get_netif_impl(this->eth_netif_));
+  if (err != ESP_OK) {
+    ESP_LOGW(TAG, "TCP window not limited: %s", esp_err_to_name(err));
+  }
+#endif
+#if USE_NETWORK_IPV6 && ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 5, 0)
+  // Since IDF 5.5 the internal EMAC drops multicast groups that were never added (before,
+  // it passed all multicast), and lwIP never adds all-nodes, so router advertisements
+  // were lost and SLAAC never ran.
+  {
+    uint8_t all_nodes[6] = {0x33, 0x33, 0x00, 0x00, 0x00, 0x01};
+    if (esp_err_t filter_err = esp_eth_ioctl(this->eth_handle_, ETH_CMD_ADD_MAC_FILTER, all_nodes);
+        filter_err != ESP_OK) {
+      ESP_LOGD(TAG, "IPv6 all-nodes multicast filter not added: %s", esp_err_to_name(filter_err));
+    }
+  }
+#endif
 
   // Register user defined event handers
   err = esp_event_handler_register(ETH_EVENT, ESP_EVENT_ANY_ID, &EthernetComponent::eth_event_handler, nullptr);
@@ -467,38 +720,12 @@ void EthernetComponent::ethernet_lazy_init_() {
   this->ethernet_initialized_ = true;
 }
 
-void EthernetComponent::enable() {
-  if (!this->disabled_)
-    return;
-
-  ESP_LOGD(TAG, "Enabling");
-  this->ethernet_lazy_init_();
-  if (!this->ethernet_initialized_) {
-    ESP_LOGE(TAG, "Cannot enable - init failed");
-    return;
-  }
-  esp_err_t err = esp_eth_start(this->eth_handle_);
-  if (err != ESP_OK) {
-    ESP_LOGE(TAG, "esp_eth_start failed: %s", esp_err_to_name(err));
-    return;
-  }
-  this->disabled_ = false;
-  // The ETH_EVENT_START handler will set started_=true; the loop state machine
-  // will then drive the STOPPED -> CONNECTING -> CONNECTED transitions.
-  this->enable_loop();
-}
-
-void EthernetComponent::disable() {
-  if (this->disabled_)
-    return;
-
-  ESP_LOGD(TAG, "Disabling");
-  esp_err_t err = esp_eth_stop(this->eth_handle_);
-  if (err != ESP_OK) {
-    ESP_LOGW(TAG, "esp_eth_stop failed: %s — disabling anyway", esp_err_to_name(err));
-  }
-  this->disabled_ = true;
-  // ETH_EVENT_STOP will clear started_; loop() will transition to STOPPED.
+bool EthernetComponent::stop_driver_() {
+  const esp_err_t err = esp_eth_stop(this->eth_handle_);
+  if (err == ESP_OK)
+    return true;
+  ESP_LOGW(TAG, "esp_eth_stop failed: %s", esp_err_to_name(err));
+  return false;
 }
 
 void EthernetComponent::dump_config() {
@@ -554,6 +781,10 @@ void EthernetComponent::dump_config() {
     case ETHERNET_TYPE_CH390:
       eth_type = "CH390";
       break;
+#elif defined(USE_ETHERNET_KSZ8851SNL)
+    case ETHERNET_TYPE_KSZ8851SNL:
+      eth_type = "KSZ8851SNL";
+      break;
 #endif
 #ifdef USE_ETHERNET_OPENETH
     case ETHERNET_TYPE_OPENETH:
@@ -606,12 +837,9 @@ void EthernetComponent::dump_config() {
     }
     ESP_LOGCONFIG(TAG, "  Interface: %s", spi_interface);
   }
-#ifdef USE_ETHERNET_SPI_POLLING_SUPPORT
   if (this->polling_interval_ != 0) {
     ESP_LOGCONFIG(TAG, "  Polling Interval: %" PRIu32 " ms", this->polling_interval_);
-  } else
-#endif
-  {
+  } else {
     ESP_LOGCONFIG(TAG, "  IRQ Pin: %d", this->interrupt_pin_);
   }
   ESP_LOGCONFIG(TAG,
@@ -630,12 +858,25 @@ void EthernetComponent::dump_config() {
                 this->clk_pin_, this->mdc_pin_, this->mdio_pin_, this->phy_addr_);
 #endif
   ESP_LOGCONFIG(TAG, "  Type: %s", eth_type);
+#ifdef USE_ETHERNET_RX_PSRAM
+  // Only known once the driver is up; with enable_on_boot: false that is after this dump
+  if (this->ethernet_initialized_) {
+    ESP_LOGCONFIG(TAG, "  RX frames: %s",
+                  rx_psram_installed ? LOG_STR_LITERAL("PSRAM") : LOG_STR_LITERAL("internal RAM"));
+  }
+#endif
+#ifdef USE_ETHERNET_TCP_WINDOW_LIMIT
+  if (this->ethernet_initialized_) {
+    ESP_LOGCONFIG(TAG, "  TCP window limit: %u", USE_ETHERNET_TCP_WINDOW_LIMIT);
+  }
+#endif
 }
 
 network::IPAddresses EthernetComponent::get_ip_addresses() {
   network::IPAddresses addresses;
   if (!this->ethernet_initialized_)
     return addresses;  // all-zero IPs
+#if USE_NETWORK_IPV4
   esp_netif_ip_info_t ip;
   esp_err_t err = esp_netif_get_ip_info(this->eth_netif_, &ip);
   if (err != ESP_OK) {
@@ -645,15 +886,9 @@ network::IPAddresses EthernetComponent::get_ip_addresses() {
   } else {
     addresses[0] = network::IPAddress(&ip.ip);
   }
+#endif
 #if USE_NETWORK_IPV6
-  struct esp_ip6_addr if_ip6s[CONFIG_LWIP_IPV6_NUM_ADDRESSES];
-  uint8_t count = 0;
-  count = esp_netif_get_all_ip6(this->eth_netif_, if_ip6s);
-  assert(count <= CONFIG_LWIP_IPV6_NUM_ADDRESSES);
-  assert(count < addresses.size());
-  for (int i = 0; i < count; i++) {
-    addresses[i + 1] = network::IPAddress(&if_ip6s[i]);
-  }
+  network::fill_ip6_addresses(this->eth_netif_, addresses);
 #endif /* USE_NETWORK_IPV6 */
 
   return addresses;
@@ -678,20 +913,32 @@ void EthernetComponent::eth_event_handler(void *arg, esp_event_base_t event_base
       event_name = "ETH stopped";
       global_eth_component->started_ = false;
       global_eth_component->connected_ = false;
+      global_eth_component->link_up_.store(false, std::memory_order_relaxed);
+      global_eth_component->driver_stopped_.store(1, std::memory_order_release);
       global_eth_component->enable_loop_soon_any_context();  // Enable loop when connection state changes
       break;
     case ETHERNET_EVENT_CONNECTED:
       event_name = "ETH connected";
-      // For static IP configurations, GOT_IP event may not fire, so notify IP listeners here
-#if defined(USE_ETHERNET_IP_STATE_LISTENERS) && defined(USE_ETHERNET_MANUAL_IP)
-      if (global_eth_component->manual_ip_.has_value()) {
-        global_eth_component->notify_ip_state_listeners_();
-      }
+      global_eth_component->link_up_.store(true, std::memory_order_relaxed);
+      // Static configurations may never receive GOT_IP, so notify on link-up.
+      // With the setter in DHCP mode, the lease can arrive after this first notification.
+#if defined(USE_ETHERNET_IP_STATE_LISTENERS) && \
+    (defined(USE_ETHERNET_MANUAL_IP) || defined(USE_ETHERNET_MANUAL_IP_SETTER))
+      global_eth_component->ip_state_pending_.store(1, std::memory_order_release);
+      global_eth_component->enable_loop_soon_any_context();
 #endif
+#if USE_NETWORK_IPV6
+      // Start SLAAC on link-up, not after the DHCPv4 lease. This also restores the
+      // link-local after a link flap, which clears the IPv6 addresses.
+      if (esp_err_t ll_err = global_eth_component->ensure_ip6_linklocal_(); ll_err != ESP_OK) {
+        ESP_LOGW(TAG, "esp_netif_create_ip6_linklocal failed on link-up: %s", esp_err_to_name(ll_err));
+      }
+#endif /* USE_NETWORK_IPV6 */
       break;
     case ETHERNET_EVENT_DISCONNECTED:
       event_name = "ETH disconnected";
       global_eth_component->connected_ = false;
+      global_eth_component->link_up_.store(false, std::memory_order_relaxed);
       global_eth_component->enable_loop_soon_any_context();  // Enable loop when connection state changes
       break;
     default:
@@ -707,6 +954,9 @@ void EthernetComponent::got_ip_event_handler(void *arg, esp_event_base_t event_b
   const esp_netif_ip_info_t *ip_info = &event->ip_info;
   ESP_LOGV(TAG, "[Ethernet event] ETH Got IP " IPSTR, IP2STR(&ip_info->ip));
   global_eth_component->got_ipv4_address_ = true;
+#ifdef USE_ETHERNET_IP_STATE_LISTENERS
+  global_eth_component->ip_state_pending_.store(1, std::memory_order_release);
+#endif
 #if USE_NETWORK_IPV6 && (USE_NETWORK_MIN_IPV6_ADDR_COUNT > 0)
   global_eth_component->connected_ = global_eth_component->ipv6_count_ >= USE_NETWORK_MIN_IPV6_ADDR_COUNT;
   global_eth_component->enable_loop_soon_any_context();  // Enable loop when connection state changes
@@ -714,28 +964,64 @@ void EthernetComponent::got_ip_event_handler(void *arg, esp_event_base_t event_b
   global_eth_component->connected_ = true;
   global_eth_component->enable_loop_soon_any_context();  // Enable loop when connection state changes
 #endif /* USE_NETWORK_IPV6 */
-#ifdef USE_ETHERNET_IP_STATE_LISTENERS
-  global_eth_component->notify_ip_state_listeners_();
-#endif
 }
 
 #if USE_NETWORK_IPV6
 void EthernetComponent::got_ip6_event_handler(void *arg, esp_event_base_t event_base, int32_t event_id,
                                               void *event_data) {
   ip_event_got_ip6_t *event = (ip_event_got_ip6_t *) event_data;
+  if (event->esp_netif != global_eth_component->eth_netif_) {
+    return;  // another interface's address (wifi alongside ethernet)
+  }
   ESP_LOGV(TAG, "[Ethernet event] ETH Got IPv6: " IPV6STR, IPV62STR(event->ip6_info.ip));
-  global_eth_component->ipv6_count_ += 1;
+  // Count the addresses on the interface, not the events: recreating the link-local
+  // after a link flap fires another event for the same address.
+  struct esp_ip6_addr if_ip6s[CONFIG_LWIP_IPV6_NUM_ADDRESSES];
+  global_eth_component->ipv6_count_ = esp_netif_get_all_ip6(global_eth_component->eth_netif_, if_ip6s);
+#ifdef USE_ETHERNET_IP_STATE_LISTENERS
+  global_eth_component->ip_state_pending_.store(1, std::memory_order_release);
+#endif
 #if (USE_NETWORK_MIN_IPV6_ADDR_COUNT > 0)
-  global_eth_component->connected_ =
-      global_eth_component->got_ipv4_address_ && (global_eth_component->ipv6_count_ >= USE_NETWORK_MIN_IPV6_ADDR_COUNT);
+  global_eth_component->connected_ = (!USE_NETWORK_IPV4 || global_eth_component->got_ipv4_address_) &&
+                                     (global_eth_component->ipv6_count_ >= USE_NETWORK_MIN_IPV6_ADDR_COUNT);
   global_eth_component->enable_loop_soon_any_context();  // Enable loop when connection state changes
 #else
   global_eth_component->connected_ = global_eth_component->got_ipv4_address_;
   global_eth_component->enable_loop_soon_any_context();  // Enable loop when connection state changes
 #endif
-#ifdef USE_ETHERNET_IP_STATE_LISTENERS
-  global_eth_component->notify_ip_state_listeners_();
+}
+#endif /* USE_NETWORK_IPV6 */
+
+#if USE_NETWORK_IPV6
+// Create the link-local address unless the interface already has one, including one still in
+// duplicate address detection: recreating it would restart DAD. esp_netif_get_ip6_linklocal()
+// only reports a preferred address, so ask lwIP for the slot state instead.
+esp_err_t EthernetComponent::ensure_ip6_linklocal_() {
+  auto *netif = static_cast<struct netif *>(esp_netif_get_netif_impl(this->eth_netif_));
+  u8_t state = IP6_ADDR_INVALID;
+  if (netif != nullptr) {
+    LwIPLock lock;
+    state = netif_ip6_addr_state(netif, 0);
+  }
+  if (!ip6_addr_istentative(state) && !ip6_addr_isvalid(state)) {
+    if (esp_err_t err = esp_netif_create_ip6_linklocal(this->eth_netif_); err != ESP_OK) {
+      return err;
+    }
+    ESP_LOGD(TAG, "IPv6 link-local address created");
+  }
+#if !USE_NETWORK_IPV4
+  // Without DHCPv4, DNS servers come from RDNSS or stateless DHCPv6; esp_netif never starts the latter.
+  // Idempotent in lwIP, so the link-up and connect paths can both call it.
+  if (netif != nullptr) {
+    esp_netif_tcpip_exec(
+        [](void *ctx) -> esp_err_t {
+          dhcp6_enable_stateless(static_cast<struct netif *>(ctx));
+          return ESP_OK;
+        },
+        netif);
+  }
 #endif
+  return ESP_OK;
 }
 #endif /* USE_NETWORK_IPV6 */
 
@@ -749,10 +1035,7 @@ void EthernetComponent::finish_connect_() {
   // - Cable unplugged/network interruption (#10705)
   // We can now retry since we're in CONNECTED state and the interface is definitely up.
   if (!this->ipv6_setup_done_) {
-    esp_err_t err = esp_netif_create_ip6_linklocal(this->eth_netif_);
-    if (err == ESP_OK) {
-      ESP_LOGD(TAG, "IPv6 link-local address created (retry succeeded)");
-    }
+    this->ensure_ip6_linklocal_();
     // Always set the flag to prevent continuous retries
     // If IPv6 setup fails here with the interface up and stable, it's
     // likely a persistent issue (IPv6 disabled at router, hardware
@@ -766,7 +1049,9 @@ void EthernetComponent::finish_connect_() {
 void EthernetComponent::start_connect_() {
   global_eth_component->got_ipv4_address_ = false;
 #if USE_NETWORK_IPV6
-  global_eth_component->ipv6_count_ = 0;
+  // Recount rather than zero: addresses that survive a reconnect are not announced again.
+  struct esp_ip6_addr if_ip6s[CONFIG_LWIP_IPV6_NUM_ADDRESSES];
+  global_eth_component->ipv6_count_ = esp_netif_get_all_ip6(this->eth_netif_, if_ip6s);
   this->ipv6_setup_done_ = false;
 #endif /* USE_NETWORK_IPV6 */
   this->connect_begin_ = millis();
@@ -778,19 +1063,17 @@ void EthernetComponent::start_connect_() {
     ESP_LOGW(TAG, "esp_netif_set_hostname failed: %s", esp_err_to_name(err));
   }
 
-  esp_netif_ip_info_t info;
-#ifdef USE_ETHERNET_MANUAL_IP
-  if (this->manual_ip_.has_value()) {
-    info.ip = this->manual_ip_->static_ip;
-    info.gw = this->manual_ip_->gateway;
-    info.netmask = this->manual_ip_->subnet;
-  } else
-#endif
-  {
-    info.ip.addr = 0;
-    info.gw.addr = 0;
-    info.netmask.addr = 0;
+#if USE_NETWORK_IPV4
+  esp_netif_ip_info_t info{};
+#if defined(USE_ETHERNET_MANUAL_IP) || defined(USE_ETHERNET_MANUAL_IP_SETTER)
+  bool use_manual_ip;
+  const ManualIP manual_ip = this->get_manual_ip_(use_manual_ip);
+  if (use_manual_ip) {
+    info.ip = manual_ip.static_ip;
+    info.gw = manual_ip.gateway;
+    info.netmask = manual_ip.subnet;
   }
+#endif
 
   esp_netif_dhcp_status_t status = ESP_NETIF_DHCP_INIT;
 
@@ -804,26 +1087,26 @@ void EthernetComponent::start_connect_() {
     ESPHL_ERROR_CHECK(err, "DHCPC stop error");
   }
 
+  // A lease from before this restart left connected_ set. Cleared before set_ip_info(), which posts
+  // the got-IP event for a static address
+  this->connected_ = false;
   err = esp_netif_set_ip_info(this->eth_netif_, &info);
   ESPHL_ERROR_CHECK(err, "DHCPC set IP info error");
 
-#ifdef USE_ETHERNET_MANUAL_IP
-  if (this->manual_ip_.has_value()) {
-    // Set DNS through esp_netif so the servers are stored in the netif's own
-    // dns[] array; raw dns_setserver() would be lost when the default-route
-    // arbitration re-applies the default netif's DNS.
-    // Log-only on failure: the link still has a working IP/gateway, so degraded
-    // name resolution does not justify marking the whole component failed.
+#if defined(USE_ETHERNET_MANUAL_IP) || defined(USE_ETHERNET_MANUAL_IP_SETTER)
+  if (use_manual_ip) {
+    // Store DNS in the netif so default-route arbitration preserves the servers.
+    // DNS failures do not invalidate an otherwise working IPv4 configuration.
     esp_netif_dns_info_t dns{};
-    if (this->manual_ip_->dns1.is_set()) {
-      dns.ip = this->manual_ip_->dns1;
+    if (manual_ip.dns1.is_set()) {
+      dns.ip = manual_ip.dns1;
       err = esp_netif_set_dns_info(this->eth_netif_, ESP_NETIF_DNS_MAIN, &dns);
       if (err != ESP_OK) {
         ESP_LOGE(TAG, "Set main DNS failed: %s", esp_err_to_name(err));
       }
     }
-    if (this->manual_ip_->dns2.is_set()) {
-      dns.ip = this->manual_ip_->dns2;
+    if (manual_ip.dns2.is_set()) {
+      dns.ip = manual_ip.dns2;
       err = esp_netif_set_dns_info(this->eth_netif_, ESP_NETIF_DNS_BACKUP, &dns);
       if (err != ESP_OK) {
         ESP_LOGE(TAG, "Set backup DNS failed: %s", esp_err_to_name(err));
@@ -837,6 +1120,7 @@ void EthernetComponent::start_connect_() {
       ESPHL_ERROR_CHECK(err, "DHCPC start error");
     }
   }
+#endif  // USE_NETWORK_IPV4
 #if USE_NETWORK_IPV6
   // Attempt to create IPv6 link-local address
   // We MUST attempt this here, not just in finish_connect_(), because with
@@ -845,7 +1129,7 @@ void EthernetComponent::start_connect_() {
   // - At bootup when link isn't ready (#10281)
   // - After disconnection/cable unplugged (#10705)
   // We'll retry in finish_connect_() if it fails here.
-  err = esp_netif_create_ip6_linklocal(this->eth_netif_);
+  err = this->ensure_ip6_linklocal_();
   if (err != ESP_OK) {
     if (err == ESP_ERR_ESP_NETIF_INVALID_PARAMS) {
       // This is a programming error, not a transient failure
@@ -871,8 +1155,13 @@ void EthernetComponent::dump_connect_params_() {
     ESP_LOGCONFIG(TAG, "  uninitialized/disabled");
     return;
   }
+#if USE_NETWORK_IPV4
   esp_netif_ip_info_t ip;
   esp_netif_get_ip_info(this->eth_netif_, &ip);
+  network::IPAddress ip4(&ip.ip), subnet(&ip.netmask), gateway(&ip.gw);
+#else
+  network::IPAddress ip4, subnet, gateway;
+#endif
   const ip_addr_t *dns_ip1;
   const ip_addr_t *dns_ip2;
   {
@@ -911,8 +1200,7 @@ void EthernetComponent::dump_connect_params_() {
                 "  MAC Address: %s\n"
                 "  Is Full Duplex: %s\n"
                 "  Link Speed: %u",
-                network::IPAddress(&ip.ip).str_to(ip_buf), App.get_name().c_str(),
-                network::IPAddress(&ip.netmask).str_to(subnet_buf), network::IPAddress(&ip.gw).str_to(gateway_buf),
+                ip4.str_to(ip_buf), App.get_name().c_str(), subnet.str_to(subnet_buf), gateway.str_to(gateway_buf),
                 network::IPAddress(dns_ip1).str_to(dns1_buf), network::IPAddress(dns_ip2).str_to(dns2_buf),
                 this->get_eth_mac_address_pretty_into_buffer(mac_buf),
                 YESNO(this->get_duplex_mode() == ETH_DUPLEX_FULL), link_speed);
@@ -927,10 +1215,6 @@ void EthernetComponent::dump_connect_params_() {
   }
 #endif /* USE_NETWORK_IPV6 */
 }
-
-#ifndef USE_ETHERNET_SPI
-void EthernetComponent::add_phy_register(PHYRegister register_value) { this->phy_registers_.push_back(register_value); }
-#endif
 
 void EthernetComponent::get_eth_mac_address_raw(uint8_t *mac) {
   if (!this->ethernet_initialized_) {
@@ -977,6 +1261,11 @@ eth_speed_t EthernetComponent::get_link_speed() {
 }
 
 bool EthernetComponent::powerdown() {
+  // If driver install failed, phy_ still points at its freed driver, and pwrctl() would crash
+  if (!this->ethernet_initialized_) {
+    ESP_LOGD(TAG, "Not initialized, not powering down PHY");
+    return false;
+  }
   ESP_LOGI(TAG, "Powering down ethernet PHY");
   if (this->phy_ == nullptr) {
     ESP_LOGE(TAG, "Ethernet PHY not assigned");
@@ -1029,6 +1318,7 @@ void EthernetComponent::ksz8081_set_clock_reference_(esp_eth_mac_t *mac) {
 }
 #endif  // USE_ETHERNET_KSZ8081
 
+#ifdef ESPHOME_ETHERNET_PHY_REGISTER_COUNT
 void EthernetComponent::write_phy_register_(esp_eth_mac_t *mac, PHYRegister register_data) {
   esp_err_t err;
 
@@ -1053,6 +1343,7 @@ void EthernetComponent::write_phy_register_(esp_eth_mac_t *mac, PHYRegister regi
   }
 #endif
 }
+#endif  // ESPHOME_ETHERNET_PHY_REGISTER_COUNT
 
 #ifdef USE_ETHERNET_YT8531
 void EthernetComponent::yt8531_phy_init_() {
@@ -1101,5 +1392,25 @@ void EthernetComponent::yt8531_phy_init_() {
 #endif
 
 }  // namespace esphome::ethernet
+
+#ifdef USE_ETHERNET_TCP_WINDOW_LIMIT
+// lwIP keeps its own larger window, so data that arrives is still accepted and the advertised right edge
+// never moves back
+uint32_t *esphome_ethernet_tcp_out_add_tcpopts(struct pbuf * /*p*/, struct tcp_hdr *hdr, const struct tcp_pcb *pcb,
+                                               uint32_t *opts) {
+  struct netif *netif = esphome::ethernet::tcp_window_limited_netif;
+  // pcb is null for a reset sent without a connection
+  if (pcb == nullptr || netif == nullptr || !esphome::ethernet::tcp_pcb_on_netif(pcb, netif)) {
+    return opts;
+  }
+  // The window of a SYN is never scaled
+  const uint16_t window = USE_ETHERNET_TCP_WINDOW_LIMIT;
+  const uint16_t limit = (TCPH_FLAGS(hdr) & TCP_SYN) != 0 ? window : RCV_WND_SCALE(pcb, window);
+  if (lwip_ntohs(hdr->wnd) > limit) {
+    hdr->wnd = lwip_htons(limit);
+  }
+  return opts;
+}
+#endif
 
 #endif  // USE_ETHERNET && USE_ESP32

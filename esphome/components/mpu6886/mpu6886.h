@@ -7,28 +7,18 @@
 namespace esphome::mpu6886 {
 
 class MPU6886Component final : public PollingComponent, public i2c::I2CDevice {
+  SUB_SENSORS((accel_x, "Acceleration X"), (accel_y, "Acceleration Y"), (accel_z, "Acceleration Z"),
+              (temperature, "Temperature"), (gyro_x, "Gyro X"), (gyro_y, "Gyro Y"), (gyro_z, "Gyro Z"))
+
  public:
   void setup() override;
   void dump_config() override;
 
   void update() override;
 
-  void set_accel_x_sensor(sensor::Sensor *accel_x_sensor) { accel_x_sensor_ = accel_x_sensor; }
-  void set_accel_y_sensor(sensor::Sensor *accel_y_sensor) { accel_y_sensor_ = accel_y_sensor; }
-  void set_accel_z_sensor(sensor::Sensor *accel_z_sensor) { accel_z_sensor_ = accel_z_sensor; }
-  void set_temperature_sensor(sensor::Sensor *temperature_sensor) { temperature_sensor_ = temperature_sensor; }
-  void set_gyro_x_sensor(sensor::Sensor *gyro_x_sensor) { gyro_x_sensor_ = gyro_x_sensor; }
-  void set_gyro_y_sensor(sensor::Sensor *gyro_y_sensor) { gyro_y_sensor_ = gyro_y_sensor; }
-  void set_gyro_z_sensor(sensor::Sensor *gyro_z_sensor) { gyro_z_sensor_ = gyro_z_sensor; }
-
  protected:
-  sensor::Sensor *accel_x_sensor_{nullptr};
-  sensor::Sensor *accel_y_sensor_{nullptr};
-  sensor::Sensor *accel_z_sensor_{nullptr};
-  sensor::Sensor *temperature_sensor_{nullptr};
-  sensor::Sensor *gyro_x_sensor_{nullptr};
-  sensor::Sensor *gyro_y_sensor_{nullptr};
-  sensor::Sensor *gyro_z_sensor_{nullptr};
+  /// Configure the sensor; false on an I2C failure.
+  bool setup_registers_();
 };
 
 }  // namespace esphome::mpu6886

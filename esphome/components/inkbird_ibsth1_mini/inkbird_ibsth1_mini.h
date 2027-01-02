@@ -1,29 +1,23 @@
 #pragma once
 
-#include "esphome/core/component.h"
 #include "esphome/components/sensor/sensor.h"
 #include "esphome/components/ble_device_base/ble_device.h"
 
 namespace esphome::inkbird_ibsth1_mini {
 
-class InkbirdIbstH1Mini final : public Component, public ble_device_base::ESPBTDeviceListener {
+class InkbirdIbstH1Mini final : public ble_device_base::ESPBTDeviceListener {
+  SUB_SENSORS((temperature, "Temperature"), (external_temperature, "External Temperature"), (humidity, "Humidity"),
+              (battery_level, "Battery Level"))
+
  public:
   void set_address(uint64_t address) { address_ = address; }
 
   bool parse_device(const ble_device_base::ESPBTDevice &device) override;
 
-  void dump_config() override;
-  void set_temperature(sensor::Sensor *temperature) { temperature_ = temperature; }
-  void set_external_temperature(sensor::Sensor *external_temperature) { external_temperature_ = external_temperature; }
-  void set_humidity(sensor::Sensor *humidity) { humidity_ = humidity; }
-  void set_battery_level(sensor::Sensor *battery_level) { battery_level_ = battery_level; }
+  void dump_child_config() override;
 
  protected:
   uint64_t address_;
-  sensor::Sensor *temperature_{nullptr};
-  sensor::Sensor *external_temperature_{nullptr};
-  sensor::Sensor *humidity_{nullptr};
-  sensor::Sensor *battery_level_{nullptr};
 };
 
 }  // namespace esphome::inkbird_ibsth1_mini

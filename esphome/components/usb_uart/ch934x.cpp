@@ -17,6 +17,10 @@ static constexpr uint8_t R_C3 = 0x03;
 static constexpr uint8_t R_C4 = 0x04;
 static constexpr uint8_t R_INIT = 0xA1;
 
+// Values written to R_C4 with CMD_W_BR: each names a modem line, and bit 0 asserts it
+static constexpr uint8_t MODEM_DTR = 0x00;
+static constexpr uint8_t MODEM_RTS = 0x10;
+
 static constexpr size_t RX_BLOCK_SIZE = 32;
 static constexpr size_t RX_HEADER_SIZE = 2;
 static constexpr size_t RX_MAX_DATA = 30;
@@ -46,6 +50,8 @@ static optional<Ch934xEps> get_uart_hub(const usb_config_desc_t *config_desc, ui
     ESP_LOGE(TAG, "usb_parse_interface_descriptor failed");
     return nullopt;
   }
+
+  eps.data_interface_class = intf_desc->bInterfaceClass;
 
   ESP_LOGD(TAG, "intf_desc: bInterfaceClass=%02X, bInterfaceSubClass=%02X, bInterfaceProtocol=%02X, bNumEndpoints=%d",
            intf_desc->bInterfaceClass, intf_desc->bInterfaceSubClass, intf_desc->bInterfaceProtocol,
@@ -121,12 +127,6 @@ bool USBUartTypeCH934X::config_device_step(uint8_t step, bool ok, const uint8_t 
     ESP_LOGV(TAG, "Received chip id response bytes 0x%02x 0x%02x 0x%02x 0x%02x", response[0], response[1], response[2],
              response[3]);
 
-    // The L/Q distinction is unreliable until the usb_host class-driver refactor lands:
-    // usb_host's control transfer callback currently hands back the buffer starting at the
-    // 8-byte setup packet, so response[] holds the request rather than the device's reply
-    // and both tests below are always true. Nothing functional depends on it -- every
-    // branch in this driver keys off the 9344-vs-348 family, which comes from the PID --
-    // but the variant reported by dump_config() is provisional until then.
     if (this->pid_ == 0xE018) {
       this->chiptype_ = (response[0] >= 0x40) ? CHIP_CH9344Q : CHIP_CH9344L;
       this->num_ports_ = 4;
@@ -136,7 +136,7 @@ bool USBUartTypeCH934X::config_device_step(uint8_t step, bool ok, const uint8_t 
       this->chiptype_ = (response[1] & (0x02 << 6)) ? CHIP_CH348Q : CHIP_CH348L;
       this->num_ports_ = 8;
       this->port_offset_ = 0;
-      this->channel_write_count_ = 4;
+      this->channel_write_count_ = 5;
     } else {
       ESP_LOGE(TAG, "Unknown product_id: 0x%04X", this->pid_);
       return false;
@@ -226,74 +226,83 @@ bool USBUartTypeCH934X::config_device_step(uint8_t step, bool ok, const uint8_t 
   }
 }
 
-// Per-channel settings. On full init every channel is configured by config_device_step();
-// this reload path (load_settings -> apply_channel_settings) reconfigures one channel at
-// runtime. It reuses build_channel_write_() so the register encoding lives in exactly one
-// place, starting after the mode write(s): the port stays in UART mode across a reload, only
-// the baud/parity parameters and their commit writes are re-sent. Previously this path was a
-// separate copy that skipped the CH348 R_C4=0x00 baud commit, so runtime baud changes did not
-// latch on a CH348 while they did on a CH9344.
+// config_device_step() configures every channel on init, so only a reload has steps here. It sends
+// the parameter writes of build_channel_write_(), without the mode writes before them or the DTR
+// and RTS writes after them.
 bool USBUartTypeCH934X::config_step(USBUartChannelBase *channel, uint8_t step, bool reload, bool ok,
                                     const uint8_t *response) {
-  if (!reload || channel->index_ >= this->num_ports_)
+  if (!reload)
     return false;
 
   const bool is_9344 = this->chiptype_ == CHIP_CH9344L || this->chiptype_ == CHIP_CH9344Q;
-  const uint8_t start_idx = is_9344 ? 2 : 1;  // skip the mode write(s), reconfigure params + commit
-
-  usb_host::transfer_cb_t callback = [](const usb_host::TransferStatus &status) {
-    if (!status.success) {
-      ESP_LOGE(TAG, "Reload register write failed: %s", esp_err_to_name(status.error_code));
-    }
-  };
+  const uint8_t first_idx = is_9344 ? 2 : 1;
+  const uint8_t count = is_9344 ? 4 : 2;
+  if (step >= count)
+    return false;
 
   uint8_t buffer[MAX_CHANNEL_WRITE_LEN];
   uint8_t len = 0;
-  for (uint8_t idx = start_idx; this->build_channel_write_(channel, idx, buffer, &len); idx++) {
-    if (!this->transfer_out(this->uart_host_dev_.ep_cmd_write->bEndpointAddress, callback, buffer, len)) {
-      ESP_LOGW(TAG, "Reload write %u for channel %d failed to submit; settings only partially applied", idx,
-               channel->index_);
-      break;
-    }
-  }
-
-  return false;
+  this->build_channel_write_(channel, first_idx + step, buffer, &len);
+  this->init_pending_.store(1, std::memory_order_release);
+  this->config_bulk_write_(channel, buffer, len);
+  return true;
 }
 
-bool USBUartTypeCH934X::config_bulk_write_(USBUartChannelBase *channel, const uint8_t *data, uint16_t len) {
-  uint8_t port = (channel != nullptr) ? channel->index_ : 0xFF;
-  usb_host::transfer_cb_t callback = [this, port](const usb_host::TransferStatus &status) {
-    if (!status.success) {
-      if (port == 0xFF) {
-        this->init_device_failed_.store(true, std::memory_order_release);
-      } else {
-        this->init_failed_mask_.fetch_or(static_cast<uint8_t>(1u << port), std::memory_order_acq_rel);
-      }
-      ESP_LOGE(TAG, "Init command write failed (port %d): %s", static_cast<int8_t>(port),
-               esp_err_to_name(status.error_code));
-    }
-    // The write that completes the round releases the config machine and wakes the loop.
-    if (this->init_pending_.fetch_sub(1, std::memory_order_acq_rel) == 1) {
-      this->cfg_done_.store(true, std::memory_order_release);
-      this->enable_loop_soon_any_context();
-      App.wake_loop_threadsafe();
-    }
-  };
-
-  bool submitted = this->transfer_out(this->uart_host_dev_.ep_cmd_write->bEndpointAddress, callback, data, len);
-  if (!submitted) {
-    // No free transfer slot: no callback will fire, so account for this write here (loop
-    // thread) and mark it failed instead of silently dropping it.
-    if (port == 0xFF) {
-      this->init_device_failed_.store(true, std::memory_order_release);
-    } else {
-      this->init_failed_mask_.fetch_or(static_cast<uint8_t>(1u << port), std::memory_order_acq_rel);
-    }
-    ESP_LOGE(TAG, "Init command write submit failed (port %d): no free transfer slot", static_cast<int8_t>(port));
-    if (this->init_pending_.fetch_sub(1, std::memory_order_acq_rel) == 1)
-      this->cfg_done_.store(true, std::memory_order_release);
+void USBUartTypeCH934X::modem_control_transfer(USBUartChannelBase *channel) {
+  if (!this->has_modem_lines_(channel->index_)) {
+    ESP_LOGW(TAG, "Channel %u has no DTR or RTS line", channel->index_);
+    this->cfg_done_.store(1, std::memory_order_release);
+    return;
   }
-  return submitted;
+  ESP_LOGD(TAG, "Channel %u: DTR=%s RTS=%s", channel->index_, ONOFF(channel->dtr_), ONOFF(channel->rts_));
+  const uint8_t reg = this->get_reg_address_(channel->index_) + R_C4;
+  const uint8_t dtr[] = {CMD_W_BR, reg, static_cast<uint8_t>(MODEM_DTR | channel->dtr_)};
+  const uint8_t rts[] = {CMD_W_BR, reg, static_cast<uint8_t>(MODEM_RTS | channel->rts_)};
+  this->init_pending_.store(2, std::memory_order_release);
+  this->config_bulk_write_(channel, dtr, sizeof(dtr));
+  this->config_bulk_write_(channel, rts, sizeof(rts));
+}
+
+void USBUartTypeCH934X::config_write_done_(USBUartChannelBase *channel, bool success) {
+  if (!success) {
+    this->cfg_ok_ = false;
+    if (channel == nullptr) {
+      this->init_device_failed_.store(true, std::memory_order_release);
+    } else if (this->cfg_mode_ == ConfigMode::CONFIG_MODE_INIT) {
+      this->init_failed_mask_.fetch_or(static_cast<uint8_t>(1u << channel->index_), std::memory_order_acq_rel);
+    }
+  }
+  if (this->init_pending_.fetch_sub(1, std::memory_order_acq_rel) == 1) {
+    this->cfg_done_.store(1, std::memory_order_release);
+    this->enable_loop_soon_any_context();
+    App.wake_loop_threadsafe();
+  }
+}
+
+void USBUartTypeCH934X::config_bulk_write_(USBUartChannelBase *channel, const uint8_t *data, uint16_t len) {
+  const uint8_t ep = this->uart_host_dev_.ep_cmd_write->bEndpointAddress;
+  bool submitted;
+  // A callback that captures more than one pointer allocates, so a channel's write finds the device through it
+  if (channel == nullptr) {
+    auto callback = [this](const usb_host::TransferStatus &status) {
+      if (!status.success) {
+        ESP_LOGE(TAG, "Device register write failed: %s", esp_err_to_name(status.error_code));
+      }
+      this->config_write_done_(nullptr, status.success);
+    };
+    submitted = this->transfer_out(ep, callback, data, len);
+  } else {
+    auto callback = [channel](const usb_host::TransferStatus &status) {
+      if (!status.success) {
+        ESP_LOGE(TAG, "Channel %u register write failed: %s", channel->index_, esp_err_to_name(status.error_code));
+      }
+      static_cast<USBUartTypeCH934X *>(channel->get_parent())->config_write_done_(channel, status.success);
+    };
+    submitted = this->transfer_out(ep, callback, data, len);
+  }
+  // transfer_out() logs why it failed; no callback follows, so the write is accounted for here
+  if (!submitted)
+    this->config_write_done_(channel, false);
 }
 
 void USBUartTypeCH934X::finalize_init_() {
@@ -364,7 +373,7 @@ bool USBUartTypeCH934X::build_channel_write_(USBUartChannelBase *channel, uint8_
   bool is_9344 = this->chiptype_ == CHIP_CH9344L || this->chiptype_ == CHIP_CH9344Q;
 
   if (is_9344) {
-    // CH9344 per-channel sequence: mode(2) + parameters(3) + control-line/baud commit(3) = 8.
+    // CH9344 per-channel sequence: mode(2) + parameters(4) + DTR and RTS(2) = 8.
     switch (idx) {
       case 0:  // UART mode
         buffer[0] = CMD_W_BR;
@@ -384,7 +393,6 @@ bool USBUartTypeCH934X::build_channel_write_(USBUartChannelBase *channel, uint8_
         uint32_t baud_rate = channel->get_baud_rate();
         uint8_t data_bits = channel->get_data_bits();
         uint8_t stop_bits = channel->get_stop_bits();
-        UARTParityOptions parity = channel->parity_;
         uint8_t pedt = (baud_rate > 115200) ? 0x01 : 0x00;
         uint32_t clrt = (baud_rate > 115200) ? 44236800 : 12000000;
         uint8_t bd1 = 0, bd2 = 0, bd3 = 0;
@@ -416,17 +424,17 @@ bool USBUartTypeCH934X::build_channel_write_(USBUartChannelBase *channel, uint8_
         }
         uint8_t sbit = (stop_bits == UART_CONFIG_STOP_BITS_2) ? 0x04 : 0x00;
         uint8_t pbit = 0;
-        switch (parity) {
-          case UART_CONFIG_PARITY_ODD:
+        switch (channel->line_parity_()) {
+          case LineParity::LINE_PARITY_ODD:
             pbit = 0x08;
             break;
-          case UART_CONFIG_PARITY_EVEN:
+          case LineParity::LINE_PARITY_EVEN:
             pbit = (0x01 << 4) | 0x08;
             break;
-          case UART_CONFIG_PARITY_MARK:
+          case LineParity::LINE_PARITY_MARK:
             pbit = (0x02 << 4) | 0x08;
             break;
-          case UART_CONFIG_PARITY_SPACE:
+          case LineParity::LINE_PARITY_SPACE:
             pbit = (0x03 << 4) | 0x08;
             break;
           default:
@@ -462,16 +470,11 @@ bool USBUartTypeCH934X::build_channel_write_(USBUartChannelBase *channel, uint8_
         buffer[2] = 0x07;
         *len = 3;
         return true;
-      case 6:  // commit baud config
-        buffer[0] = CMD_W_BR;
-        buffer[1] = rgadd + R_C4;
-        buffer[2] = 0x00;
-        *len = 3;
-        return true;
+      case 6:
       case 7:
         buffer[0] = CMD_W_BR;
         buffer[1] = rgadd + R_C4;
-        buffer[2] = 0x10;
+        buffer[2] = idx == 6 ? MODEM_DTR | channel->dtr_ : MODEM_RTS | channel->rts_;
         *len = 3;
         return true;
       default:
@@ -479,7 +482,7 @@ bool USBUartTypeCH934X::build_channel_write_(USBUartChannelBase *channel, uint8_
     }
   }
 
-  // CH348 per-channel sequence: mode(1) + parameters(1) + control-line/baud commit(2) = 4.
+  // CH348 per-channel sequence: mode(1) + parameters(2) + DTR and RTS(2) = 5.
   switch (idx) {
     case 0:  // UART mode
       buffer[0] = CMD_W_BR;
@@ -492,7 +495,6 @@ bool USBUartTypeCH934X::build_channel_write_(USBUartChannelBase *channel, uint8_
       uint32_t baud_rate = channel->get_baud_rate();
       uint8_t data_bits = channel->get_data_bits();
       uint8_t stop_bits = channel->get_stop_bits();
-      UARTParityOptions parity = channel->parity_;
       uint8_t rol = esp_random() & 0x0F;
       uint8_t xor_val = esp_random() & 0xFF;
       buffer[0] = 0x90 | (portnum & 0x0F);
@@ -503,7 +505,7 @@ bool USBUartTypeCH934X::build_channel_write_(USBUartChannelBase *channel, uint8_
       buffer[5] = (baud_rate >> 8) & 0xFF;
       buffer[6] = baud_rate & 0xFF;
       buffer[7] = (stop_bits == UART_CONFIG_STOP_BITS_2) ? 0x02 : 0x00;
-      buffer[8] = parity;
+      buffer[8] = static_cast<uint8_t>(channel->line_parity_());
       buffer[9] = data_bits;
       buffer[10] = (baud_rate < 9600) ? 0x1E : 0x0A;
       buffer[11] = xor_val;
@@ -517,10 +519,13 @@ bool USBUartTypeCH934X::build_channel_write_(USBUartChannelBase *channel, uint8_
       buffer[2] = 0x07;
       *len = 3;
       return true;
-    case 3:  // commit baud config
+    case 3:
+    case 4:
+      if (!this->has_modem_lines_(portnum))
+        return false;
       buffer[0] = CMD_W_BR;
       buffer[1] = rgadd + R_C4;
-      buffer[2] = 0x00;
+      buffer[2] = idx == 3 ? MODEM_DTR | channel->dtr_ : MODEM_RTS | channel->rts_;
       *len = 3;
       return true;
     default:
@@ -680,7 +685,6 @@ void USBUartTypeCH934X::dump_config() {
   USBUartComponent::dump_config();
   // Chip variant and port count are only resolved at runtime, and per-port init can fail
   // independently, so without this the only record is the boot-time log.
-  // Variant suffix is provisional, see the note in config_device_step().
   ESP_LOGCONFIG(TAG, "  CH934x chip: %s", get_chiptype_string(this->chiptype_).c_str());
   ESP_LOGCONFIG(TAG, "  Ports: %u", this->num_ports_);
   uint8_t failed = this->init_failed_mask_.load();
@@ -772,6 +776,11 @@ void USBUartTypeCH934X::on_connected() {
   fix_mps(this->uart_host_dev_.ep_cmd_read);
   fix_mps(this->uart_host_dev_.ep_cmd_write);
 
+  for (auto *channel : this->channels_) {
+    channel->cdc_dev_.bulk_interface_number = this->uart_host_dev_.data_interface;
+    channel->cdc_dev_.bulk_interface_class = this->uart_host_dev_.data_interface_class;
+  }
+
   auto err = usb_host_interface_claim(this->handle_, this->device_handle_, this->uart_host_dev_.data_interface, 0);
   if (err != ESP_OK) {
     ESP_LOGE(TAG, "usb_host_interface_claim failed: %s, intf=%d", esp_err_to_name(err),
@@ -789,14 +798,18 @@ void USBUartTypeCH934X::on_disconnected() {
   this->cmd_running_.store(false);
 
   for (auto *channel : this->channels_) {
-    channel->initialised_.store(false);
-    channel->input_started_.store(false);
+    channel->initialised_.store(0);
+    channel->input_started_.store(1);
+    channel->output_started_.store(1);
     channel->input_buffer_.clear();
+    channel->settings_applied_ = false;
+    channel->dtr_ = true;
+    channel->rts_ = true;
+    channel->cdc_dev_ = {};
   }
   // Shared TX queue lives on channel 0 — drain it on disconnect
   if (!this->channels_.empty()) {
     auto *shared = this->channels_[0];
-    shared->output_started_.store(false);
     UsbOutputChunk *c;
     while ((c = shared->output_queue_.pop()) != nullptr)
       shared->output_pool_.release(c);
@@ -819,7 +832,11 @@ void USBUartTypeCH934X::on_disconnected() {
     usb_host_endpoint_flush(this->device_handle_, this->uart_host_dev_.ep_cmd_write->bEndpointAddress);
   }
 
-  usb_host_interface_release(this->handle_, this->device_handle_, this->uart_host_dev_.data_interface);
+  // Not set when the device was rejected before on_connected() ran
+  if (this->uart_host_dev_.data_interface != usb_host::NO_INTERFACE)
+    usb_host_interface_release(this->handle_, this->device_handle_, this->uart_host_dev_.data_interface);
+  // The endpoint descriptors are freed with the device
+  this->uart_host_dev_ = {};
   USBClient::on_disconnected();
 }
 

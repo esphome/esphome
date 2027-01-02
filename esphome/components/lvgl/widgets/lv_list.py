@@ -1,4 +1,4 @@
-from collections.abc import Generator
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -13,16 +13,15 @@ from esphome.const import (
     CONF_ON_UPDATE,
     CONF_ON_VALUE,
     CONF_TEXT,
-    CONF_TRIGGER_ID,
 )
-from esphome.core import CORE
-from esphome.coroutine import FakeAwaitable
+from esphome.core import ID
 from esphome.cpp_generator import MockObj
 from esphome.schema_extractors import SCHEMA_EXTRACT, schema_extractor
 
 from ..automation import action_to_code
 from ..defines import (
     CONF_ALIGN_TO,
+    CONF_CLICKABLE,
     CONF_MAIN,
     CONF_PAD_ROW,
     CONF_SCROLLBAR,
@@ -31,6 +30,8 @@ from ..defines import (
     SWIPE_TRIGGERS,
     TYPE_FLEX,
     add_lv_use,
+    get_list_rows,
+    get_list_triggers,
     literal,
 )
 from ..lv_validation import lv_int, lv_text, padding
@@ -53,10 +54,11 @@ from ..schemas import (
     remap_property,
 )
 from ..trigger import add_trigger
-from ..types import LV_EVENT, LvType, ObjUpdateAction, lv_obj_t
+from ..types import LV_EVENT, LvType, lv_obj_t
 from . import (
     Widget,
     WidgetType,
+    apply_debug_outline,
     apply_theme_styles,
     collect_parts,
     get_widgets,
@@ -64,6 +66,7 @@ from . import (
 )
 from .buttonmatrix import CONF_BUTTONMATRIX
 from .canvas import CONF_CANVAS
+from .keyboard import CONF_KEYBOARD
 from .label import CONF_LABEL
 from .meter import CONF_METER
 from .tabview import CONF_TABVIEW
@@ -74,87 +77,63 @@ CONF_WIDGET = "widget"
 CONF_ON_ADD = "on_add"
 CONF_ON_REMOVE = "on_remove"
 
-DOMAIN = "lvgl_list"
-
 lv_list_t = LvType("lv_list_t")
+
+
+LIST_INDEX_ARGS = [(cg.int_, "list_index")]
 
 
 @dataclass
 class ListTriggers:
-    on_add: list = field(default_factory=list)
-    on_remove: list = field(default_factory=list)
+    # The static function of each automation, declared before its body is built
+    on_add: list[MockObj] = field(default_factory=list)
+    on_remove: list[MockObj] = field(default_factory=list)
+    builds: list[Callable[[], Awaitable[None]]] = field(default_factory=list)
 
 
 def _get_list_triggers(list_id) -> ListTriggers:
-    """
-    Trigger Pvariables built for a given list's `on_add`/`on_remove` config, indexed by the
-    list's own ID.
-    """
-    triggers_by_list = CORE.data.setdefault(DOMAIN, {})
-    return triggers_by_list.setdefault(list_id, ListTriggers())
+    """Every on_add/on_remove automation declared for a list, indexed by the list's own ID."""
+    return get_list_triggers().get(list_id, ListTriggers())
 
 
-def _get_pending_list_triggers(list_id) -> ListTriggers:
-    """
-    Same shape as _get_list_triggers(), but holding raw on_add/on_remove automation
-    configs, not yet built.
-    """
-    pending_by_list = CORE.data.setdefault(DOMAIN + "_pending", {})
-    return pending_by_list.setdefault(list_id, ListTriggers())
+def _declare_list_triggers(list_id) -> ListTriggers:
+    """Get-or-create a list's trigger record, for ListType.on_create() to populate."""
+    return get_list_triggers().setdefault(list_id, ListTriggers())
 
 
-def _list_triggers_completed_flag() -> list[bool]:
-    return CORE.data.setdefault(DOMAIN + "_completed", [False])
-
-
-def _list_triggers_completed_generator() -> Generator[None, None, None]:
-    while True:
-        if _list_triggers_completed_flag()[0]:
-            return
-        yield
-
-
-async def _wait_list_triggers_completed() -> None:
-    """Waits until finish_list_triggers() has built every list's on_add/on_remove automations."""
-    if _list_triggers_completed_flag()[0]:
-        return
-    await FakeAwaitable(_list_triggers_completed_generator())
+def _declare_functions(triggers: ListTriggers, confs: list) -> list[MockObj]:
+    functions = []
+    for conf in confs:
+        name, build = automation.declare_automation_function(LIST_INDEX_ARGS, conf)
+        functions.append(MockObj(name))
+        triggers.builds.append(build)
+    return functions
 
 
 async def finish_list_triggers() -> None:
     """
-    Builds every list's on_add/on_remove automations, collected by ListType.to_code()
-    instead of being built there directly. Must run after set_widgets_completed(True).
+    Builds the body of every list's on_add/on_remove function, declared by ListType.on_create()
+    so that actions can call them first.
     """
-    for list_id, pending in CORE.data.get(DOMAIN + "_pending", {}).items():
-        triggers = _get_list_triggers(list_id)
-        for conf in pending.on_add:
-            trigger = cg.new_Pvariable(conf[CONF_TRIGGER_ID])
-            await automation.build_automation(trigger, [(cg.int_, "list_index")], conf)
-            triggers.on_add.append(trigger)
-        for conf in pending.on_remove:
-            trigger = cg.new_Pvariable(conf[CONF_TRIGGER_ID])
-            await automation.build_automation(trigger, [(cg.int_, "list_index")], conf)
-            triggers.on_remove.append(trigger)
-    _list_triggers_completed_flag()[0] = True
+    for triggers in get_list_triggers().values():
+        for build in triggers.builds:
+            await build()
 
 
-def _fire_index_triggers(triggers: list, index) -> None:
-    for trigger in triggers:
-        lv_add(trigger.trigger(index))
+def _fire_index_triggers(functions: list[MockObj], index) -> None:
+    for function in functions:
+        lv_add(function(index))
 
 
-async def _fire_on_add(list_id, list_obj, entry_obj) -> None:
-    await _wait_list_triggers_completed()
-    triggers = _get_list_triggers(list_id).on_add
-    if not triggers:
+def _fire_on_add(list_id, list_obj, entry_obj) -> None:
+    functions = _get_list_triggers(list_id).on_add
+    if not functions:
         return
     index = cg.RawExpression(f"lvgl::lv_list_get_row_index({list_obj}, {entry_obj})")
-    _fire_index_triggers(triggers, index)
+    _fire_index_triggers(functions, index)
 
 
-async def _fire_on_remove(list_id, index) -> None:
-    await _wait_list_triggers_completed()
+def _fire_on_remove(list_id, index) -> None:
     _fire_index_triggers(_get_list_triggers(list_id).on_remove, index)
 
 
@@ -166,20 +145,8 @@ LIST_SCHEMA = cv.Schema(
 
 LIST_CREATE_SCHEMA = LIST_SCHEMA.extend(
     {
-        cv.Optional(CONF_ON_ADD): automation.validate_automation(
-            {
-                cv.GenerateID(CONF_TRIGGER_ID): cv.declare_id(
-                    automation.Trigger.template(cg.int_)
-                ),
-            }
-        ),
-        cv.Optional(CONF_ON_REMOVE): automation.validate_automation(
-            {
-                cv.GenerateID(CONF_TRIGGER_ID): cv.declare_id(
-                    automation.Trigger.template(cg.int_)
-                ),
-            }
-        ),
+        cv.Optional(CONF_ON_ADD): automation.validate_automation(),
+        cv.Optional(CONF_ON_REMOVE): automation.validate_automation(),
     }
 )
 
@@ -199,14 +166,19 @@ class ListType(WidgetType):
     def get_uses(self):
         return TYPE_FLEX, CONF_LABEL, CONF_BUTTON
 
-    async def to_code(self, w: Widget, config: dict):
+    def child_containers(self, config: dict) -> list[tuple[int, dict]]:
+        rows = get_list_rows().get(config[CONF_ID].id, [])
+        return [(0, config), (0, {CONF_WIDGETS: rows})]
+
+    async def on_create(self, var: MockObj, config: dict) -> None:
+        # Runs before Widget.create() registers this list
         on_add = config.get(CONF_ON_ADD, ())
         on_remove = config.get(CONF_ON_REMOVE, ())
         if not on_add and not on_remove:
             return
-        pending = _get_pending_list_triggers(w.config[CONF_ID])
-        pending.on_add.extend(on_add)
-        pending.on_remove.extend(on_remove)
+        triggers = _declare_list_triggers(config[CONF_ID])
+        triggers.on_add.extend(_declare_functions(triggers, on_add))
+        triggers.on_remove.extend(_declare_functions(triggers, on_remove))
 
 
 list_spec = ListType()
@@ -214,14 +186,27 @@ list_spec = ListType()
 LIST_ID_SCHEMA = cv.Schema({cv.Required(CONF_ID): cv.use_id(lv_list_t)})
 
 
+def _record_list_row(list_id: ID, row: dict) -> None:
+    get_list_rows().setdefault(list_id.id, []).append(row)
+
+
+def _record_text_row(config: dict) -> dict:
+    # The row is a label
+    _record_list_row(config[CONF_ID], {CONF_LABEL: {}})
+    return config
+
+
 @automation.register_action(
     "lvgl.list.add_text",
-    ObjUpdateAction,
-    LIST_ID_SCHEMA.extend(
-        {
-            cv.Required(CONF_TEXT): lv_text,
-            cv.Optional(CONF_INDEX): cv.templatable(cv.int_),
-        }
+    automation.ApplyAction,
+    cv.All(
+        LIST_ID_SCHEMA.extend(
+            {
+                cv.Required(CONF_TEXT): lv_text,
+                cv.Optional(CONF_INDEX): cv.templatable(cv.int_),
+            }
+        ),
+        _record_text_row,
     ),
     synchronous=True,
 )
@@ -235,19 +220,21 @@ async def list_add_text_to_code(config, action_id, template_arg, args):
         ) as entry:
             if (idx := config.get(CONF_INDEX)) is not None:
                 lv.obj_move_to_index(entry, await lv_int.process(idx))
-            await _fire_on_add(config[CONF_ID], w.obj, entry)
+            _fire_on_add(config[CONF_ID], w.obj, entry)
 
-    return await action_to_code(
-        widgets, do_add_text, action_id, template_arg, args, config
-    )
+    return await action_to_code(widgets, do_add_text, action_id, template_arg, args)
 
 
+# These types of widgets are not compatible with lvgl.list.add, some since they manage their own children in a way
+# that can't be rebuilt on every call, others are just Too Hard.
 _DYNAMIC_WIDGET_UNSUPPORTED = (
     CONF_BUTTONMATRIX,
+    CONF_CANVAS,
+    CONF_KEYBOARD,
+    CONF_LIST,
+    CONF_METER,
     CONF_TABVIEW,
     CONF_TILEVIEW,
-    CONF_METER,
-    CONF_CANVAS,
 )
 
 
@@ -268,7 +255,7 @@ _UNSUPPORTED_DYNAMIC_KEYS = SWIPE_TRIGGERS + (CONF_ON_BOOT, CONF_ALIGN_TO)
 
 
 def _check_no_unsupported_triggers(w_type_name: str, w_conf: dict) -> None:
-    # These triggers currently aren't supporte for dynamic widgets
+    # These triggers currently aren't supported for dynamic widgets
     for key in _UNSUPPORTED_DYNAMIC_KEYS:
         if key in w_conf:
             raise cv.Invalid(
@@ -332,6 +319,7 @@ def list_add_schema(value: Any) -> Any:
     [(w_type_name, w_conf)] = result[CONF_WIDGET][0].items()
     _check_dynamic_widget_supported(w_type_name, w_conf)
     _check_no_unsupported_triggers(w_type_name, w_conf)
+    _record_list_row(list_id, result[CONF_WIDGET][0])
     return result
 
 
@@ -361,7 +349,7 @@ def _register_dynamic_widget_style_uses(w_conf: dict) -> None:
 
 @automation.register_action(
     "lvgl.list.add",
-    ObjUpdateAction,
+    automation.ApplyAction,
     list_add_schema,
     synchronous=True,
 )
@@ -385,7 +373,7 @@ async def list_add_to_code(config, action_id, template_arg, args):
             index=index,
         )
 
-    return await action_to_code(widgets, do_add, action_id, template_arg, args, config)
+    return await action_to_code(widgets, do_add, action_id, template_arg, args)
 
 
 async def _build_dynamic_widget(
@@ -414,7 +402,7 @@ async def _build_dynamic_widget(
         if top_level:
             if index is not None:
                 lv.obj_move_to_index(w.obj, index)
-            await _fire_on_add(list_id, list_obj, w.obj)
+            _fire_on_add(list_id, list_obj, w.obj)
 
     if widget_type.is_compound():
         with LocalVariable(
@@ -443,6 +431,7 @@ async def _finish_dynamic_widget(
     await w.type.on_create(w.obj, w_conf)
     apply_theme_styles(w)
     await set_obj_properties(w, w_conf)
+    apply_debug_outline(w)
     await w.type.to_code(w, w_conf)
     await _wire_dynamic_triggers(w, w_conf)
     for child in w_conf.get(CONF_WIDGETS, ()):
@@ -466,7 +455,7 @@ async def _wire_dynamic_triggers(w: Widget, config: dict) -> None:
     for event, conf in {
         event: conf for event, conf in config.items() if event in LV_EVENT_TRIGGERS
     }.items():
-        w.add_flag("LV_OBJ_FLAG_CLICKABLE")
+        w.set_flag(CONF_CLICKABLE, True)
         await add_trigger(
             conf[0], event_target, event, attach_obj=w.obj, user_data=user_data
         )
@@ -497,7 +486,7 @@ LIST_REMOVE_SCHEMA = LIST_ID_SCHEMA.extend(
 
 @automation.register_action(
     "lvgl.list.remove",
-    ObjUpdateAction,
+    automation.ApplyAction,
     LIST_REMOVE_SCHEMA,
     synchronous=True,
 )
@@ -519,18 +508,16 @@ async def list_remove_to_code(config, action_id, template_arg, args):
             ) as child,
             LvConditional(child),
         ):
-            await _fire_on_remove(config[CONF_ID], idx)
+            _fire_on_remove(config[CONF_ID], idx)
             # Recursively destroys the whole subtree
             lv.obj_del(child)
 
-    return await action_to_code(
-        widgets, do_remove, action_id, template_arg, args, config
-    )
+    return await action_to_code(widgets, do_remove, action_id, template_arg, args)
 
 
 @automation.register_action(
     "lvgl.list.clear",
-    ObjUpdateAction,
+    automation.ApplyAction,
     LIST_ID_SCHEMA,
     synchronous=True,
 )
@@ -538,16 +525,13 @@ async def list_clear_to_code(config, action_id, template_arg, args):
     widgets = await get_widgets(config)
 
     async def do_clear(w: Widget):
-        await _wait_list_triggers_completed()
-        triggers = _get_list_triggers(config[CONF_ID]).on_remove
-        if triggers:
+        functions = _get_list_triggers(config[CONF_ID]).on_remove
+        if functions:
             # Fire on_remove for every entry, newest to oldest, before wiping them all out,
             # so on_remove's semantics ("an entry left the list") hold
             with LvCountdown("list_index", lv_expr.obj_get_child_count(w.obj)) as index:
-                _fire_index_triggers(triggers, index)
+                _fire_index_triggers(functions, index)
         # lv_obj_clean recursively destroys every child's whole subtree
         lv.obj_clean(w.obj)
 
-    return await action_to_code(
-        widgets, do_clear, action_id, template_arg, args, config
-    )
+    return await action_to_code(widgets, do_clear, action_id, template_arg, args)

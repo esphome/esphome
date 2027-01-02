@@ -3,6 +3,9 @@
 #include "esphome/core/application.h"
 #include "esphome/core/hal.h"
 #include "esphome/core/log.h"
+#ifdef USE_PREFERENCE_SLOT_SEARCH
+#include "esphome/core/preferences_rtc.h"
+#endif
 #include "esphome/core/util.h"
 
 #include <cerrno>
@@ -16,12 +19,15 @@
 #include <esp_ota_ops.h>
 #include <esp_system.h>
 #include <esp_image_format.h>
+#ifdef USE_OTA_PARTITIONS
+#include "esphome/components/ota/ota_backend_esp_idf.h"
+#endif
 #endif
 #endif
 
 namespace esphome::safe_mode {
 
-static const char *const TAG = "safe_mode";
+ESPHOME_LOG_TAG(TAG, "safe_mode");
 
 #if defined(USE_ESP32) && defined(USE_OTA_ROLLBACK) && !defined(USE_OTA_PARTITIONS)
 // Find a non-running app partition. If verify is true, only returns a partition
@@ -64,17 +70,13 @@ void SafeModeComponent::dump_config() {
                 this->safe_mode_num_attempts_,
                 this->safe_mode_enable_time_ / 1000);  // because milliseconds
 #if defined(USE_ESP32) && defined(USE_OTA_ROLLBACK)
-  const char *state_str;
-  if (this->ota_state_ == ESP_OTA_IMG_NEW) {
-#ifdef USE_OTA_PARTITIONS
-    state_str = "support unknown";
-#else
+  const char *state_str = "support unknown";
+  if (this->ota_state_ == ESP_OTA_IMG_PENDING_VERIFY) {
+    state_str = "supported";
+#ifndef USE_OTA_PARTITIONS
+  } else if (this->ota_state_ == ESP_OTA_IMG_NEW) {
     state_str = "not supported";
 #endif
-  } else if (this->ota_state_ == ESP_OTA_IMG_PENDING_VERIFY) {
-    state_str = "supported";
-  } else {
-    state_str = "support unknown";
   }
   ESP_LOGCONFIG(TAG, "  Bootloader rollback: %s", state_str);
 #endif
@@ -130,9 +132,13 @@ void SafeModeComponent::confirm_app_image_() {
   // for the next boot, not the running one. After an OTA update those differ:
   // the new image is already selected, and marking it valid before it has ever
   // booted would disable rollback protection for that update.
+#ifdef USE_OTA_PARTITIONS
+  ota::confirm_running_app();
+#else
   if (esp_ota_get_running_partition() == esp_ota_get_boot_partition()) {
     esp_ota_mark_app_valid_cancel_rollback();
   }
+#endif
 #endif
 }
 #endif
@@ -172,6 +178,12 @@ void SafeModeComponent::set_safe_mode_pending(const bool &pending) {
 
 bool SafeModeComponent::get_safe_mode_pending() {
   return this->read_rtc_() == SafeModeComponent::ENTER_SAFE_MODE_MAGIC;
+}
+
+void SafeModeComponent::restart_in_safe_mode() {
+  ESP_LOGI(TAG, "Restarting in safe mode");
+  this->set_safe_mode_pending(true);
+  App.safe_reboot();
 }
 
 bool SafeModeComponent::should_enter_safe_mode(uint8_t num_attempts, uint32_t enable_time, uint32_t boot_is_good_after,
@@ -236,6 +248,9 @@ bool SafeModeComponent::should_enter_safe_mode(uint8_t num_attempts, uint32_t en
 #endif
 
   this->status_set_error();
+#ifdef USE_PREFERENCE_SLOT_SEARCH
+  rtc_pref_set_safe_mode(true);
+#endif
   this->set_timeout(enable_time, []() {
     ESP_LOGW(TAG, "Timeout, restarting");
     App.reboot();

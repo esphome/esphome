@@ -5,7 +5,7 @@
 
 namespace esphome::kmeteriso {
 
-static const char *const TAG = "kmeteriso.sensor";
+ESPHOME_LOG_TAG(TAG, "kmeteriso.sensor");
 
 static const uint8_t KMETER_ERROR_STATUS_REG = 0x20;
 static const uint8_t KMETER_TEMP_VAL_REG = 0x00;
@@ -71,6 +71,13 @@ void KMeterISOComponent::update() {
       this->internal_temperature_sensor_->publish_state(internal_temp_f);
     }
   }
+}
+
+void KMeterISOComponent::dump_config() {
+  ESP_LOGCONFIG(TAG, "KMeterISO:");
+  LOG_I2C_DEVICE(this);
+  LOG_UPDATE_INTERVAL(this);
+  LOG_SUB_SENSORS(this);
 }
 
 }  // namespace esphome::kmeteriso

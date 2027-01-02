@@ -53,6 +53,11 @@ api:
         - binary_sensor.template.publish:
             id: test_button
             state: false
+        # Let every pending timer and cooldown run out, then report all counters
+        - delay: 300ms
+        - lambda: |-
+            ESP_LOGI("multi_click_test", "FINAL single=%d double=%d long=%d",
+                     id(single_click_count), id(double_click_count), id(long_press_count));
 
 logger:
   level: VERBOSE

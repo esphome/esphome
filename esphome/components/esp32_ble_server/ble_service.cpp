@@ -1,12 +1,9 @@
 #include "ble_service.h"
 #include "ble_server.h"
-#include "esphome/core/log.h"
 
 #ifdef USE_ESP32
 
 namespace esphome::esp32_ble_server {
-
-static const char *const TAG = "esp32_ble_server.service";
 
 BLEService::BLEService(ESPBTUUID uuid, uint16_t num_handles, uint8_t inst_id, bool advertise)
     : uuid_(uuid), num_handles_(num_handles), inst_id_(inst_id), advertise_(advertise) {}
@@ -27,15 +24,18 @@ BLECharacteristic *BLEService::get_characteristic(ESPBTUUID uuid) {
 BLECharacteristic *BLEService::get_characteristic(uint16_t uuid) {
   return this->get_characteristic(ESPBTUUID::from_uint16(uuid));
 }
-BLECharacteristic *BLEService::create_characteristic(uint16_t uuid, esp_gatt_char_prop_t properties) {
-  return create_characteristic(ESPBTUUID::from_uint16(uuid), properties);
+BLECharacteristic *BLEService::create_characteristic(uint16_t uuid, esp_gatt_char_prop_t properties,
+                                                     esp_gatt_perm_t permissions) {
+  return create_characteristic(ESPBTUUID::from_uint16(uuid), properties, permissions);
 }
-BLECharacteristic *BLEService::create_characteristic(const std::string &uuid, esp_gatt_char_prop_t properties) {
-  return create_characteristic(ESPBTUUID::from_raw(uuid), properties);
+BLECharacteristic *BLEService::create_characteristic(const std::string &uuid, esp_gatt_char_prop_t properties,
+                                                     esp_gatt_perm_t permissions) {
+  return create_characteristic(ESPBTUUID::from_raw(uuid), properties, permissions);
 }
-BLECharacteristic *BLEService::create_characteristic(ESPBTUUID uuid, esp_gatt_char_prop_t properties) {
+BLECharacteristic *BLEService::create_characteristic(ESPBTUUID uuid, esp_gatt_char_prop_t properties,
+                                                     esp_gatt_perm_t permissions) {
   // NOLINTNEXTLINE(cppcoreguidelines-owning-memory)
-  BLECharacteristic *characteristic = new BLECharacteristic(uuid, properties);
+  BLECharacteristic *characteristic = new BLECharacteristic(uuid, properties, permissions);
   this->characteristics_.push_back(characteristic);
   return characteristic;
 }
@@ -48,9 +48,8 @@ void BLEService::do_create(BLEServer *server) {
   srvc_id.id.inst_id = this->inst_id_;
   srvc_id.id.uuid = this->uuid_.get_uuid();
 
-  esp_err_t err = esp_ble_gatts_create_service(server->get_gatts_if(), &srvc_id, this->num_handles_);
-  if (err != ESP_OK) {
-    ESP_LOGE(TAG, "esp_ble_gatts_create_service failed: %d", err);
+  if (!check_err(esp_ble_gatts_create_service(server->get_gatts_if(), &srvc_id, this->num_handles_),
+                 "Creating service")) {
     this->state_ = FAILED;
     return;
   }
@@ -60,18 +59,15 @@ void BLEService::do_create(BLEServer *server) {
 void BLEService::do_delete() {
   if (this->state_ == DELETING || this->state_ == DELETED)
     return;
-  this->state_ = DELETING;
   this->created_characteristic_count_ = 0;
   this->last_created_characteristic_ = nullptr;
   // Call all characteristics to delete
   for (auto *characteristic : this->characteristics_)
     characteristic->do_delete();
   this->stop_();
-  esp_err_t err = esp_ble_gatts_delete_service(this->handle_);
-  if (err != ESP_OK) {
-    ESP_LOGE(TAG, "esp_ble_gatts_delete_service failed: %d", err);
-    return;
-  }
+  // After stop_(), which sets STOPPING: a second do_delete() must not call the stack again, which fails once BLE is off
+  this->state_ = DELETING;
+  check_err(esp_ble_gatts_delete_service(this->handle_), "Deleting service");
 }
 
 bool BLEService::do_create_characteristics_() {
@@ -94,11 +90,8 @@ void BLEService::start() {
   should_start_ = true;
 
   this->state_ = STARTING;
-  esp_err_t err = esp_ble_gatts_start_service(this->handle_);
-  if (err != ESP_OK) {
-    ESP_LOGE(TAG, "esp_ble_gatts_start_service failed: %d", err);
+  if (!check_err(esp_ble_gatts_start_service(this->handle_), "Starting service"))
     return;
-  }
   if (this->advertise_)
     esp32_ble::global_ble->advertising_add_service_uuid(this->uuid_);
 }
@@ -112,11 +105,8 @@ void BLEService::stop_() {
   if (this->state_ == STOPPING || this->state_ == STOPPED)
     return;
   this->state_ = STOPPING;
-  esp_err_t err = esp_ble_gatts_stop_service(this->handle_);
-  if (err != ESP_OK) {
-    ESP_LOGE(TAG, "esp_ble_gatts_stop_service failed: %d", err);
+  if (!check_err(esp_ble_gatts_stop_service(this->handle_), "Stopping service"))
     return;
-  }
   if (this->advertise_)
     esp32_ble::global_ble->advertising_remove_service_uuid(this->uuid_);
 }
@@ -141,8 +131,6 @@ void BLEService::gatts_event_handler(esp_gatts_cb_event_t event, esp_gatt_if_t g
           this->inst_id_ == param->create.service_id.id.inst_id) {
         this->handle_ = param->create.service_handle;
         this->state_ = CREATED;
-        if (this->should_start_)
-          this->start();
       }
       break;
     }
@@ -158,7 +146,8 @@ void BLEService::gatts_event_handler(esp_gatts_cb_event_t event, esp_gatt_if_t g
       break;
     }
     case ESP_GATTS_STOP_EVT: {
-      if (param->stop.service_handle == this->handle_) {
+      // A stop event that follows do_delete() must not undo DELETING
+      if (param->stop.service_handle == this->handle_ && this->state_ != DELETING) {
         this->state_ = STOPPED;
       }
       break;

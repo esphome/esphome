@@ -22,46 +22,24 @@ class Automation {
   static const char *const TAG;
 };
 
-// implement on_connect automation.
-class BLEClientConnectTrigger final : public Trigger<>, public BLEClientNode {
+// Base for nodes that never read the parent's services.
+// The parent releases its services only once every node reports Established, so a node that never
+// reports it keeps that memory allocated for the life of the connection.
+class BLEClientServicelessNode : public BLEClientNode {
  public:
-  explicit BLEClientConnectTrigger(BLEClient *parent) { parent->register_ble_node(this); }
-  void loop() override {}
-  void gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t gattc_if,
-                           esp_ble_gattc_cb_param_t *param) override {
-    if (event == ESP_GATTC_SEARCH_CMPL_EVT) {
+  // Final so that Established is always reported on SEARCH_CMPL, before the derived node sees the event.
+  void gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t gattc_if, esp_ble_gattc_cb_param_t *param) final {
+    if (event == ESP_GATTC_SEARCH_CMPL_EVT)
       this->node_state = espbt::ClientState::ESTABLISHED;
-      this->trigger();
-    }
+    this->on_gattc_event(event, gattc_if, param);
   }
+
+ protected:
+  // Derived nodes handle GATT events here rather than by overriding the handler above.
+  virtual void on_gattc_event(esp_gattc_cb_event_t event, esp_gatt_if_t gattc_if, esp_ble_gattc_cb_param_t *param) {}
 };
 
-// on_disconnect automation
-class BLEClientDisconnectTrigger final : public Trigger<>, public BLEClientNode {
- public:
-  explicit BLEClientDisconnectTrigger(BLEClient *parent) { parent->register_ble_node(this); }
-  void loop() override {}
-  void gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t gattc_if,
-                           esp_ble_gattc_cb_param_t *param) override {
-    // test for CLOSE and not DISCONNECT - DISCONNECT can occur even if no virtual connection (OPEN event) occurred.
-    // So this will not trigger unless a complete open has previously succeeded.
-    switch (event) {
-      case ESP_GATTC_SEARCH_CMPL_EVT: {
-        this->node_state = espbt::ClientState::ESTABLISHED;
-        break;
-      }
-      case ESP_GATTC_CLOSE_EVT: {
-        this->trigger();
-        break;
-      }
-      default: {
-        break;
-      }
-    }
-  }
-};
-
-class BLEClientPasskeyRequestTrigger final : public Trigger<>, public BLEClientNode {
+class BLEClientPasskeyRequestTrigger final : public Trigger<>, public BLEClientServicelessNode {
  public:
   explicit BLEClientPasskeyRequestTrigger(BLEClient *parent) { parent->register_ble_node(this); }
   void loop() override {}
@@ -71,7 +49,7 @@ class BLEClientPasskeyRequestTrigger final : public Trigger<>, public BLEClientN
   }
 };
 
-class BLEClientPasskeyNotificationTrigger final : public Trigger<uint32_t>, public BLEClientNode {
+class BLEClientPasskeyNotificationTrigger final : public Trigger<uint32_t>, public BLEClientServicelessNode {
  public:
   explicit BLEClientPasskeyNotificationTrigger(BLEClient *parent) { parent->register_ble_node(this); }
   void loop() override {}
@@ -82,7 +60,7 @@ class BLEClientPasskeyNotificationTrigger final : public Trigger<uint32_t>, publ
   }
 };
 
-class BLEClientNumericComparisonRequestTrigger final : public Trigger<uint32_t>, public BLEClientNode {
+class BLEClientNumericComparisonRequestTrigger final : public Trigger<uint32_t>, public BLEClientServicelessNode {
  public:
   explicit BLEClientNumericComparisonRequestTrigger(BLEClient *parent) { parent->register_ble_node(this); }
   void loop() override {}
@@ -159,14 +137,7 @@ template<typename... Ts> class BLEClientWriteAction final : public Action<Ts...>
     char hex_buf[format_hex_pretty_size(BLE_WRITE_MAX_LOG_BYTES)];
     esph_log_vv(Automation::TAG, "Will write %d bytes: %s", len, format_hex_pretty_to(hex_buf, data, len));
 #endif
-    esp_err_t err =
-        esp_ble_gattc_write_char(this->parent()->get_gattc_if(), this->parent()->get_conn_id(), this->char_handle_, len,
-                                 const_cast<uint8_t *>(data), this->write_type_, ESP_GATT_AUTH_REQ_NONE);
-    if (err != ESP_OK) {
-      esph_log_e(Automation::TAG, "Error writing to characteristic: %s!", esp_err_to_name(err));
-      return false;
-    }
-    return true;
+    return this->parent()->write_char(this->char_handle_, data, len, this->write_type_);
   }
 
   bool write(const std::vector<uint8_t> &value) { return this->write(value.data(), value.size()); }
@@ -176,7 +147,8 @@ template<typename... Ts> class BLEClientWriteAction final : public Action<Ts...>
     switch (event) {
       case ESP_GATTC_WRITE_CHAR_EVT:
         // upstream code checked the MAC address, verify the characteristic.
-        if (param->write.handle == this->char_handle_)
+        // An idle action must not take the answer to another action's write to the same characteristic.
+        if (param->write.handle == this->char_handle_ && this->num_running_ != 0)
           this->parent()->run_later([this]() { this->play_next_tuple_(this->var_); });
         break;
       case ESP_GATTC_DISCONNECT_EVT:
@@ -236,17 +208,12 @@ template<typename... Ts> class BLEClientPasskeyReplyAction final : public Action
   BLEClientPasskeyReplyAction(BLEClient *ble_client) { parent_ = ble_client; }
 
   void play(const Ts &...x) override {
-    uint32_t passkey;
-    if (has_simple_value_) {
-      passkey = this->value_.simple;
-    } else {
-      passkey = this->value_.template_func(x...);
-    }
+    const uint32_t passkey = this->has_simple_value_ ? this->value_.simple : this->value_.template_func(x...);
     if (passkey > 999999)
       return;
     esp_bd_addr_t remote_bda;
     memcpy(remote_bda, parent_->get_remote_bda(), sizeof(esp_bd_addr_t));
-    esp_ble_passkey_reply(remote_bda, true, passkey);
+    this->parent_->check_err(esp_ble_passkey_reply(remote_bda, true, passkey), "esp_ble_passkey_reply");
   }
 
   void set_value_template(uint32_t (*func)(Ts...)) {
@@ -275,11 +242,8 @@ template<typename... Ts> class BLEClientNumericComparisonReplyAction final : pub
   void play(const Ts &...x) override {
     esp_bd_addr_t remote_bda;
     memcpy(remote_bda, parent_->get_remote_bda(), sizeof(esp_bd_addr_t));
-    if (has_simple_value_) {
-      esp_ble_confirm_reply(remote_bda, this->value_.simple);
-    } else {
-      esp_ble_confirm_reply(remote_bda, this->value_.template_func(x...));
-    }
+    const bool accept = this->has_simple_value_ ? this->value_.simple : this->value_.template_func(x...);
+    this->parent_->check_err(esp_ble_confirm_reply(remote_bda, accept), "esp_ble_confirm_reply");
   }
 
   void set_value_template(bool (*func)(Ts...)) {
@@ -308,34 +272,42 @@ template<typename... Ts> class BLEClientRemoveBondAction final : public Action<T
   void play(const Ts &...x) override {
     esp_bd_addr_t remote_bda;
     memcpy(remote_bda, parent_->get_remote_bda(), sizeof(esp_bd_addr_t));
-    esp_ble_remove_bond_device(remote_bda);
+    this->parent_->check_err(esp_ble_remove_bond_device(remote_bda), "esp_ble_remove_bond_device");
   }
 
  private:
   BLEClient *parent_{nullptr};
 };
 
-template<typename... Ts> class BLEClientConnectAction final : public Action<Ts...>, public BLEClientNode {
+template<typename... Ts> class BLEClientConnectAction final : public Action<Ts...>, public BLEClientServicelessNode {
  public:
   BLEClientConnectAction(BLEClient *ble_client) {
     ble_client->register_ble_node(this);
     ble_client_ = ble_client;
   }
-  void gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t gattc_if,
-                           esp_ble_gattc_cb_param_t *param) override {
+  void on_gattc_event(esp_gattc_cb_event_t event, esp_gatt_if_t gattc_if, esp_ble_gattc_cb_param_t *param) override {
     if (this->num_running_ == 0)
       return;
-    switch (event) {
-      case ESP_GATTC_SEARCH_CMPL_EVT:
-        this->node_state = espbt::ClientState::ESTABLISHED;
-        this->parent()->run_later([this]() { this->play_next_tuple_(this->var_); });
-        break;
-      // if the connection is closed, terminate the automation chain.
-      case ESP_GATTC_DISCONNECT_EVT:
-        this->stop_complex();
-        break;
-      default:
-        break;
+    if (event == ESP_GATTC_SEARCH_CMPL_EVT) {
+      this->parent()->run_later([this]() {
+        // The link may have closed before this runs
+        if (this->node_state == espbt::ClientState::ESTABLISHED)
+          this->play_next_tuple_(this->var_);
+      });
+    } else if (event == ESP_GATTC_CLOSE_EVT && this->waiting_) {
+      // Not waiting yet: another node (a sensor's on_value) started this run from the same event
+      this->stop_complex();
+    }
+  }
+
+  // Some failures send no event. INIT (Bluetooth disabled), DISCONNECTING and IDLE all mean no attempt is running.
+  void loop() override {
+    if (this->num_running_ == 0)
+      return;
+    if (this->node_state <= espbt::ClientState::IDLE) {
+      this->stop_complex();
+    } else {
+      this->waiting_ = true;
     }
   }
 
@@ -348,30 +320,34 @@ template<typename... Ts> class BLEClientConnectAction final : public Action<Ts..
     // running. So just cancel the second chain if this is detected.
     if (this->num_running_ != 0) {
       this->stop_complex();
-      return;
+      // When idle, the earlier attempt is over and loop() has not stopped it yet, so this run may connect.
+      if (this->node_state != espbt::ClientState::IDLE)
+        return;
     }
     this->num_running_++;
+    // A connect while closing is refused, so that run ends with the closing link
+    this->waiting_ = this->node_state == espbt::ClientState::DISCONNECTING;
     if (this->node_state == espbt::ClientState::ESTABLISHED) {
       this->play_next_(x...);
     } else {
       this->var_ = std::make_tuple(x...);
-      this->ble_client_->connect();
+      this->ble_client_->request_connect();
     }
   }
 
  private:
   BLEClient *ble_client_;
   std::tuple<Ts...> var_{};
+  bool waiting_{false};  // The next CLOSE_EVT ends the current run
 };
 
-template<typename... Ts> class BLEClientDisconnectAction final : public Action<Ts...>, public BLEClientNode {
+template<typename... Ts> class BLEClientDisconnectAction final : public Action<Ts...>, public BLEClientServicelessNode {
  public:
   BLEClientDisconnectAction(BLEClient *ble_client) {
     ble_client->register_ble_node(this);
     ble_client_ = ble_client;
   }
-  void gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t gattc_if,
-                           esp_ble_gattc_cb_param_t *param) override {
+  void on_gattc_event(esp_gattc_cb_event_t event, esp_gatt_if_t gattc_if, esp_ble_gattc_cb_param_t *param) override {
     if (this->num_running_ == 0)
       return;
     switch (event) {

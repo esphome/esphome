@@ -1,0 +1,188 @@
+esphome:
+  name: test-binary-delay-filters
+
+host:
+api:
+logger:
+  level: DEBUG
+
+binary_sensor:
+  - platform: template
+    name: "Source"
+    id: source
+    trigger_on_initial_state: true
+
+  - platform: template
+    id: x
+
+  - platform: copy
+    source_id: source
+    id: on_off_single
+    internal: true
+    trigger_on_initial_state: true
+    filters:
+      - delayed_on_off: 100ms
+    on_state:
+      - logger.log:
+          format: "OUT %s=%s @%u"
+          args: ['"on_off_single"', 'x ? "ON" : "OFF"', 'millis()']
+
+  - platform: copy
+    source_id: source
+    id: on_off_split
+    internal: true
+    trigger_on_initial_state: true
+    filters:
+      - delayed_on_off:
+          time_on: 100ms
+          time_off: 300ms
+    on_state:
+      - logger.log:
+          format: "OUT %s=%s @%u"
+          args: ['"on_off_split"', 'x ? "ON" : "OFF"', 'millis()']
+
+  - platform: copy
+    source_id: source
+    id: on_off_lambda
+    internal: true
+    trigger_on_initial_state: true
+    filters:
+      - delayed_on_off:
+          time_on: !lambda return 100;
+          time_off: !lambda |-
+            uint32_t delay = 300;
+            return delay;
+    on_state:
+      - logger.log:
+          format: "OUT %s=%s @%u"
+          args: ['"on_off_lambda"', 'x ? "ON" : "OFF"', 'millis()']
+
+  - platform: copy
+    source_id: source
+    id: on_off_id_x
+    internal: true
+    trigger_on_initial_state: true
+    filters:
+      - delayed_on_off: !lambda 'return id(x).state ? 100 : 300;'
+    on_state:
+      - logger.log:
+          format: "OUT %s=%s @%u"
+          args: ['"on_off_id_x"', 'x ? "ON" : "OFF"', 'millis()']
+
+  - platform: copy
+    source_id: source
+    id: delayed_on
+    internal: true
+    trigger_on_initial_state: true
+    filters:
+      - delayed_on: 100ms
+    on_state:
+      - logger.log:
+          format: "OUT %s=%s @%u"
+          args: ['"delayed_on"', 'x ? "ON" : "OFF"', 'millis()']
+
+  - platform: copy
+    source_id: source
+    id: delayed_on_lambda
+    internal: true
+    trigger_on_initial_state: true
+    filters:
+      - delayed_on: !lambda return 100;
+    on_state:
+      - logger.log:
+          format: "OUT %s=%s @%u"
+          args: ['"delayed_on_lambda"', 'x ? "ON" : "OFF"', 'millis()']
+
+  - platform: copy
+    source_id: source
+    id: delayed_off
+    internal: true
+    trigger_on_initial_state: true
+    filters:
+      - delayed_off: 100ms
+    on_state:
+      - logger.log:
+          format: "OUT %s=%s @%u"
+          args: ['"delayed_off"', 'x ? "ON" : "OFF"', 'millis()']
+
+  - platform: copy
+    source_id: source
+    id: lambda_filter
+    internal: true
+    trigger_on_initial_state: true
+    filters:
+      - lambda: |-
+            static int count = 0;
+            if (++count == 2)
+              return {};
+            return !x;
+    on_state:
+      - logger.log:
+          format: "OUT %s=%s @%u"
+          args: ['"lambda_filter"', 'x ? "ON" : "OFF"', 'millis()']
+
+script:
+  # Changes the source after `wait` ms, then logs a marker once an output due 0, 100 or 300 ms later must have happened
+  - id: source_edge
+    mode: parallel
+    parameters:
+      edge: int
+      wait: int
+    then:
+      - delay: !lambda return wait;
+      - logger.log:
+          format: "EDGE %d @%u"
+          args: ['edge', 'millis()']
+      - binary_sensor.template.publish:
+          id: source
+          state: !lambda return edge % 2 == 0;
+      - logger.log:
+          format: "MARK %d+0"
+          args: ['edge']
+      - delay: 120ms
+      - logger.log:
+          format: "MARK %d+100"
+          args: ['edge']
+      - delay: 200ms
+      - logger.log:
+          format: "MARK %d+300"
+          args: ['edge']
+
+button:
+  - platform: template
+    name: "Run Filters"
+    id: run_filters
+    on_press:
+      - binary_sensor.template.publish:
+          id: x
+          state: ON
+      # Edges that must come before a delay ends are scheduled before that delay starts, so a slow machine cannot swap
+      # them
+      - script.execute:
+          id: source_edge
+          edge: 0
+          wait: 0
+      - script.execute:
+          id: source_edge
+          edge: 1
+          wait: 30
+      - script.execute:
+          id: source_edge
+          edge: 2
+          wait: 60
+      - script.wait: source_edge
+      - script.execute:
+          id: source_edge
+          edge: 3
+          wait: 0
+      - script.execute:
+          id: source_edge
+          edge: 4
+          wait: 250
+      - script.wait: source_edge
+      - script.execute:
+          id: source_edge
+          edge: 5
+          wait: 0
+      - script.wait: source_edge
+      - logger.log: "FILTERS DONE"

@@ -9,11 +9,11 @@
 #error This HostUartComponent implementation is not supported on this host OS
 #endif
 
-#include <stdio.h>
-#include <string.h>
+#include <cerrno>
+#include <cstdio>
+#include <cstring>
 #include <unistd.h>
 #include <fcntl.h>
-#include <errno.h>
 #include <termios.h>
 #include <sys/ioctl.h>
 
@@ -98,7 +98,7 @@ speed_t get_baud(int baud) {
 
 namespace esphome::uart {
 
-static const char *const TAG = "uart";
+ESPHOME_LOG_TAG(TAG, "uart");
 
 HostUartComponent::~HostUartComponent() {
   if (this->file_descriptor_ != -1) {
@@ -122,7 +122,8 @@ void HostUartComponent::setup() {
     return;
   }
   fcntl(this->file_descriptor_, F_SETFL, 0);
-  struct termios options;
+  // Zeroed, since tcgetattr() leaves it untouched for a path that is not a terminal
+  struct termios options{};
   tcgetattr(this->file_descriptor_, &options);
   cfmakeraw(&options);
   options.c_cflag &= ~CRTSCTS;
@@ -158,13 +159,11 @@ void HostUartComponent::setup() {
       options.c_cflag |= PARENB;
       options.c_cflag |= PARODD;
       break;
+    default:
+      break;
   };
   // Set stop bits
-  if (this->stop_bits_ == 2) {
-    options.c_cflag |= CSTOPB;
-  } else {
-    options.c_cflag &= ~CSTOPB;
-  }
+  assign_bits(options.c_cflag, CSTOPB, this->stop_bits_ == 2);
   cfsetispeed(&options, baud);
   cfsetospeed(&options, baud);
   tcsetattr(this->file_descriptor_, TCSANOW, &options);
@@ -208,7 +207,6 @@ void HostUartComponent::write_array(const uint8_t *data, size_t len) {
     this->debug_callback_.call(UART_DIRECTION_TX, data[i]);
   }
 #endif
-  return;
 }
 
 bool HostUartComponent::peek_byte(uint8_t *data) {
@@ -284,11 +282,43 @@ UARTFlushResult HostUartComponent::flush() {
   return UARTFlushResult::UART_FLUSH_RESULT_SUCCESS;
 }
 
+bool HostUartComponent::set_modem_control(bool dtr, bool rts) {
+  if (this->file_descriptor_ == -1) {
+    return false;
+  }
+  // One TIOCMSET so the device never sees a state in between the old and the new one
+  int bits;
+  if (ioctl(this->file_descriptor_, TIOCMGET, &bits) == -1) {
+    this->update_error_(strerror(errno));
+    return false;
+  }
+  bits = (bits & ~(TIOCM_DTR | TIOCM_RTS)) | (dtr ? TIOCM_DTR : 0) | (rts ? TIOCM_RTS : 0);
+  if (ioctl(this->file_descriptor_, TIOCMSET, &bits) == -1) {
+    this->update_error_(strerror(errno));
+    return false;
+  }
+  return true;
+}
+
+bool HostUartComponent::get_dtr() const { return (this->get_modem_bits_() & TIOCM_DTR) != 0; }
+
+bool HostUartComponent::get_rts() const { return (this->get_modem_bits_() & TIOCM_RTS) != 0; }
+
+int HostUartComponent::get_modem_bits_() const {
+  int bits = 0;
+  if (this->file_descriptor_ != -1) {
+    ioctl(this->file_descriptor_, TIOCMGET, &bits);
+  }
+  return bits;
+}
+
 void HostUartComponent::update_error_(const std::string &error) {
   if (this->first_error_.empty()) {
     this->first_error_ = error;
   }
-  ESP_LOGE(TAG, "Port error: %s", error.c_str());
+  if (this->error_log_.allow(App.get_loop_component_start_time())) {
+    ESP_LOGE(TAG, "Port %s error: %s", this->port_name_.c_str(), error.c_str());
+  }
 }
 
 }  // namespace esphome::uart

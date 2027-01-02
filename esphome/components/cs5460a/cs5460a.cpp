@@ -1,9 +1,12 @@
 #include "cs5460a.h"
+#include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 
 namespace esphome::cs5460a {
 
-static const char *const TAG = "cs5460a";
+ESPHOME_LOG_TAG(TAG, "cs5460a");
+
+static constexpr uint32_t STATUS_CHECK_TIMEOUT_ID = 0;
 
 void CS5460AComponent::write_register_(enum CS5460ARegister addr, uint32_t value) {
   this->write_byte(CMD_WRITE | (addr << 1));
@@ -50,26 +53,7 @@ bool CS5460AComponent::softreset_() {
   return true;
 }
 
-void CS5460AComponent::setup() {
-  float current_full_scale = (pga_gain_ == CS5460A_PGA_GAIN_10X) ? 0.25 : 0.10;
-  float voltage_full_scale = 0.25;
-  current_multiplier_ = current_full_scale / (fabsf(current_gain_) * 0x1000000);
-  voltage_multiplier_ = voltage_full_scale / (voltage_gain_ * 0x1000000);
-
-  /*
-   * Calculate power from the Energy register because the Power register
-   * stores instantaneous power which varies a lot in each AC cycle,
-   * while the Energy value is accumulated over the "computation cycle"
-   * which should be an integer number of AC cycles.
-   */
-  power_multiplier_ =
-      (current_full_scale * voltage_full_scale * 4096) / (current_gain_ * voltage_gain_ * samples_ * 0x800000);
-
-  pulse_freq_ =
-      (current_full_scale * voltage_full_scale) / (fabsf(current_gain_) * voltage_gain_ * pulse_energy_wh_ * 3600);
-
-  hw_init_();
-}
+void CS5460AComponent::setup() { hw_init_(); }
 
 void CS5460AComponent::hw_init_() {
   this->spi_setup();
@@ -86,14 +70,14 @@ void CS5460AComponent::hw_init_() {
   ESP_LOGCONFIG(TAG, "  Version: %" PRIx32, (status >> 6) & 7);
 
   this->write_register_(REG_CYCLE_COUNT, samples_);
-  this->write_register_(REG_PULSE_RATE, lroundf(pulse_freq_ * 32.0f));
+  this->write_register_(REG_PULSE_RATE, this->pulse_rate_);
 
   /* Use one of the power saving features (assuming external oscillator), reset other CONTROL bits,
    * sometimes softreset_() is not enough */
   this->write_register_(REG_CONTROL, 0x000004);
 
-  this->restart_();
   this->disable();
+  this->restart_();
   ESP_LOGCONFIG(TAG, "  Init ok");
 }
 
@@ -146,16 +130,16 @@ void CS5460AComponent::schedule_next_check_() {
      */
     if (time_left > -15000) {
       time_left = 1000;
-      this->status_momentary_warning("warning", 1000);
+      this->status_momentary_warning(1000);
     } else {
       ESP_LOGCONFIG(TAG, "Device officially stuck, resetting");
-      this->cancel_timeout("status-check");
+      this->cancel_timeout(STATUS_CHECK_TIMEOUT_ID);
       this->hw_init_();
       return;
     }
   }
 
-  this->set_timeout("status-check", time_left, [this]() {
+  this->set_timeout(STATUS_CHECK_TIMEOUT_ID, time_left, [this]() {
     if (!this->check_status_())
       this->schedule_next_check_();
   });
@@ -177,67 +161,67 @@ bool CS5460AComponent::check_status_() {
   if (status & (1 << 2)) {
     clear |= 1 << 2;
     ESP_LOGE(TAG, "Low supply detected");
-    this->status_momentary_warning("warning", 500);
+    this->status_momentary_warning(500);
   }
 
   if (status & (1 << 3)) {
     clear |= 1 << 3;
     ESP_LOGE(TAG, "Modulator oscillation on current channel");
-    this->status_momentary_warning("warning", 500);
+    this->status_momentary_warning(500);
   }
 
   if (status & (1 << 4)) {
     clear |= 1 << 4;
     ESP_LOGE(TAG, "Modulator oscillation on voltage channel");
-    this->status_momentary_warning("warning", 500);
+    this->status_momentary_warning(500);
   }
 
   if (status & (1 << 5)) {
     clear |= 1 << 5;
     ESP_LOGE(TAG, "Watch-dog timeout");
-    this->status_momentary_warning("warning", 500);
+    this->status_momentary_warning(500);
   }
 
   if (status & (1 << 11)) {
     clear |= 1 << 11;
     ESP_LOGE(TAG, "EOUT Energy Accumulation Register out of range");
-    this->status_momentary_warning("warning", 500);
+    this->status_momentary_warning(500);
   }
 
   if (status & (1 << 12)) {
     clear |= 1 << 12;
     ESP_LOGE(TAG, "Energy out of range");
-    this->status_momentary_warning("warning", 500);
+    this->status_momentary_warning(500);
   }
 
   if (status & (1 << 13)) {
     clear |= 1 << 13;
     ESP_LOGE(TAG, "RMS voltage out of range");
-    this->status_momentary_warning("warning", 500);
+    this->status_momentary_warning(500);
   }
 
   if (status & (1 << 14)) {
     clear |= 1 << 14;
     ESP_LOGE(TAG, "RMS current out of range");
-    this->status_momentary_warning("warning", 500);
+    this->status_momentary_warning(500);
   }
 
   if (status & (1 << 15)) {
     clear |= 1 << 15;
     ESP_LOGE(TAG, "Power calculation out of range");
-    this->status_momentary_warning("warning", 500);
+    this->status_momentary_warning(500);
   }
 
   if (status & (1 << 16)) {
     clear |= 1 << 16;
     ESP_LOGE(TAG, "Voltage out of range");
-    this->status_momentary_warning("warning", 500);
+    this->status_momentary_warning(500);
   }
 
   if (status & (1 << 17)) {
     clear |= 1 << 17;
     ESP_LOGE(TAG, "Current out of range");
-    this->status_momentary_warning("warning", 500);
+    this->status_momentary_warning(500);
   }
 
   if (status & (1 << 19)) {
@@ -298,11 +282,10 @@ bool CS5460AComponent::check_status_() {
       prev_raw_current_ = raw_current;
     }
 
-    if (voltage_sensor_ != nullptr)
-      voltage_sensor_->publish_state(raw_voltage * voltage_multiplier_);
+    PUBLISH_STATE(this->voltage_sensor_, raw_voltage * voltage_multiplier_);
 
     if (power_sensor_ != nullptr && raw_energy != prev_raw_energy_) {
-      int32_t raw = (int32_t) (raw_energy << 8) >> 8; /* Sign-extend */
+      int32_t raw = sign_extend<24>(raw_energy);
       power_sensor_->publish_state(raw * power_multiplier_);
       prev_raw_energy_ = raw_energy;
     }
@@ -336,9 +319,7 @@ void CS5460AComponent::dump_config() {
                 pga_gain_ == CS5460A_PGA_GAIN_50X ? LOG_STR_LITERAL("50x") : LOG_STR_LITERAL("10x"), current_gain_,
                 voltage_gain_, current_hpf_ ? LOG_STR_LITERAL("enabled") : LOG_STR_LITERAL("disabled"),
                 voltage_hpf_ ? LOG_STR_LITERAL("enabled") : LOG_STR_LITERAL("disabled"), pulse_energy_wh_);
-  LOG_SENSOR("  ", "Voltage", voltage_sensor_);
-  LOG_SENSOR("  ", "Current", current_sensor_);
-  LOG_SENSOR("  ", "Power", power_sensor_);
+  LOG_SUB_SENSORS(this);
 }
 
 }  // namespace esphome::cs5460a

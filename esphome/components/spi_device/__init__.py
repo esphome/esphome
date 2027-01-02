@@ -6,6 +6,7 @@ from esphome.types import ConfigType
 
 DEPENDENCIES = ["spi"]
 CODEOWNERS = ["@clydebarrow"]
+DOMAIN = "spi_device"
 
 MULTI_CONF = True
 spi_device_ns = cg.esphome_ns.namespace("spi_device")
@@ -13,10 +14,7 @@ spi_device_ns = cg.esphome_ns.namespace("spi_device")
 spi_device = spi_device_ns.class_("SPIDeviceComponent", cg.Component, spi.SPIDevice)
 
 BitOrder = spi.spi_ns.enum("SPIBitOrder")
-ORDERS = {
-    "msb_first": BitOrder.BIT_ORDER_MSB_FIRST,
-    "lsb_first": BitOrder.BIT_ORDER_LSB_FIRST,
-}
+ORDERS = BitOrder.options("msb_first", "lsb_first", prefix="BIT_ORDER_")
 CONF_BIT_ORDER = "bit_order"
 
 CONFIG_SCHEMA = cv.Schema(
@@ -31,7 +29,5 @@ CONFIG_SCHEMA = cv.Schema(
 
 
 async def to_code(config: ConfigType) -> None:
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
+    var = await spi.new_spi_component(config)
     cg.add(var.set_bit_order(config[CONF_BIT_ORDER]))
-    await spi.register_spi_device(var, config)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 from pathlib import Path
 import subprocess
@@ -37,9 +38,7 @@ def find_elf_path(build_path: Path) -> Path | None:
     """
     name = build_path.name
     for candidate in (
-        # Native ESP-IDF: idf.py writes build/<name>.elf, which ESPHome copies
-        # to build/firmware.elf (see espidf.toolchain.create_elf_copy)
-        build_path / "build" / "firmware.elf",
+        _idf_elf(build_path),
         # PlatformIO
         build_path / "firmware.elf",
         build_path / ".pioenvs" / name / "firmware.elf",
@@ -55,6 +54,19 @@ def find_elf_path(build_path: Path) -> Path | None:
     return None
 
 
+def _idf_elf(build_path: Path) -> Path:
+    """The ELF a native ESP-IDF build names after its project, read from
+    ``project_description.json``; the directory name when that is unreadable."""
+    build_dir = build_path / "build"
+    try:
+        app_elf = json.loads(
+            (build_dir / "project_description.json").read_text(encoding="utf-8")
+        )["app_elf"]
+    except (OSError, ValueError, KeyError, TypeError):
+        app_elf = f"{build_path.name}.elf"
+    return build_dir / app_elf
+
+
 def idedata_candidates(build_path: Path) -> list[Path]:
     """Return the idedata locations searched for a build directory, in order.
 
@@ -68,12 +80,16 @@ def idedata_candidates(build_path: Path) -> list[Path]:
         The candidate idedata JSON paths, most specific first
     """
     name = build_path.name
+    data_dir = build_path.parent.parent / "idedata"
+    # Native backends suffix the cache by toolchain (<name>.arduino.json)
+    suffixed = sorted(data_dir.glob(f"{name}.*.json")) if data_dir.is_dir() else []
     return [
         # In .pioenvs for test builds
         build_path / ".pioenvs" / name / "idedata.json",
         # Both toolchains cache it in the data dir, which holds this build dir:
         # <data_dir>/idedata/<name>.json next to <data_dir>/build/<name>
         build_path.parent.parent / "idedata" / f"{name}.json",
+        *suffixed,
         # Regular builds, invoked from the config dir or from anywhere
         Path.cwd() / ".esphome" / "idedata" / f"{name}.json",
         Path.home() / ".esphome" / "idedata" / f"{name}.json",

@@ -8,6 +8,8 @@
 #include <freertos/queue.h>
 #include <freertos/FreeRTOS.h>
 
+#include <atomic>
+
 #include "esphome/components/audio/audio.h"
 #include "esphome/components/ring_buffer/ring_buffer.h"
 #include "esphome/components/speaker/speaker.h"
@@ -15,6 +17,12 @@
 #include "esphome/core/component.h"
 #include "esphome/core/gpio.h"
 #include "esphome/core/helpers.h"
+
+#include <gain.h>  // esp-audio-libs
+
+namespace esphome::audio {
+class RingBufferAudioSource;
+}  // namespace esphome::audio
 
 namespace esphome::i2s_audio {
 
@@ -31,12 +39,9 @@ enum SpeakerEventGroupBits : uint32_t {
   TASK_RUNNING = (1 << 11),
   TASK_STOPPING = (1 << 12),
   TASK_STOPPED = (1 << 13),
+  TASK_IDLE = (1 << 14),  // set while nothing is left to play
 
   ERR_ESP_NO_MEM = (1 << 19),
-
-  ERR_DROPPED_EVENT = (1 << 20),    // ISR overflowed the event queue, dropping a completion event
-  ERR_PARTIAL_WRITE = (1 << 21),    // i2s_channel_write returned fewer bytes than requested
-  ERR_LOCKSTEP_DESYNC = (1 << 22),  // i2s_event_queue_ and write_records_queue_ fell out of sync
 
   ALL_BITS = 0x00FFFFFF,  // All valid FreeRTOS event group bits
 };
@@ -54,6 +59,8 @@ class I2SAudioSpeakerBase : public I2SAudioOut, public speaker::Speaker, public 
 
   void set_buffer_duration(uint32_t buffer_duration_ms) { this->buffer_duration_ms_ = buffer_duration_ms; }
   void set_timeout(uint32_t ms) { this->timeout_ = ms; }
+  void set_keep_alive(bool keep_alive) { this->keep_alive_ = keep_alive; }
+  void set_drain_keeps_running(bool drain_keeps_running) { this->drain_keeps_running_ = drain_keeps_running; }
   void set_dout_pin(uint8_t pin) { this->dout_pin_ = (gpio_num_t) pin; }
 
   /// @brief Get the I2S TX channel handle
@@ -62,6 +69,8 @@ class I2SAudioSpeakerBase : public I2SAudioOut, public speaker::Speaker, public 
   void start() override;
   void stop() override;
   void finish() override;
+  /// @brief Goes idle when set up to stay running, otherwise finishes.
+  void drain() override;
 
   void set_pause_state(bool pause_state) override { this->pause_state_ = pause_state; }
   bool get_pause_state() const override { return this->pause_state_; }
@@ -77,19 +86,25 @@ class I2SAudioSpeakerBase : public I2SAudioOut, public speaker::Speaker, public 
 
   bool has_buffered_data() const override;
 
-  /// @brief Sets the volume of the speaker. Uses the speaker's configured audio dac component. If unavailble, it is
-  /// implemented as a software volume control. Overrides the default setter to convert the floating point volume to a
-  /// Q15 fixed-point factor.
+  /// @brief Sets the volume of the speaker. Uses the speaker's configured audio dac component. If unavailable, it is
+  /// implemented as a software volume control. Overrides the default setter to convert the volume to a dB target for
+  /// the gain ramp.
   /// @param volume between 0.0 and 1.0
   void set_volume(float volume) override;
 
-  /// @brief Mutes or unmute the speaker. Uses the speaker's configured audio dac component. If unavailble, it is
-  /// implemented as a software volume control. Overrides the default setter to convert the floating point volume to a
-  /// Q15 fixed-point factor.
+  /// @brief Mutes or unmutes the speaker. Uses the speaker's configured audio dac component. If unavailable, it is
+  /// implemented as a software volume control. Overrides the default setter to post the mute state to the gain ramp.
   /// @param mute_state true for muting, false for unmuting
   void set_mute_state(bool mute_state) override;
 
  protected:
+  bool has_unplayed_audio() const override;
+
+  /// @brief Posts the ramp target derived from the current volume and mute state. No-op when an audio dac owns
+  /// volume. Main loop only.
+  /// @param rate_samples Samples the ramp takes per dB of change; 0 adopts the target at once
+  void post_software_gain_(uint32_t rate_samples);
+
   /// @brief FreeRTOS task entry point. Casts params to I2SAudioSpeakerBase and calls run_speaker_task_().
   /// @param params I2SAudioSpeakerBase component pointer
   static void speaker_task(void *params);
@@ -122,20 +137,76 @@ class I2SAudioSpeakerBase : public I2SAudioOut, public speaker::Speaker, public 
   esp_err_t init_i2s_channel_(const i2s_chan_config_t &chan_cfg, const i2s_std_config_t &std_cfg,
                               size_t event_queue_size);
 
-  /// @brief Stops the I2S driver and unlocks the I2S port
-  void stop_i2s_driver_();
+  /// @brief Creates the lockstep queues unless they exist already.
+  /// @param event_queue_size Size of each queue
+  /// @return ESP_OK if successful, or ESP_ERR_NO_MEM
+  esp_err_t prepare_event_queues_(size_t event_queue_size);
+
+#ifdef USE_I2S_AUDIO_FULL_DUPLEX
+  /// @brief Takes the TX channel of the parent's full duplex pair and prepares the event queues.
+  /// @param event_queue_size Size of the event queue
+  /// @return ESP_OK if successful, or an error code. On failure, hands the channel back to the parent.
+  esp_err_t acquire_full_duplex_channel_(size_t event_queue_size);
+#endif
+
+  /// @brief Stops the I2S driver and unlocks the I2S port; keep_channel leaves the disabled channel allocated
+  void stop_i2s_driver_(bool keep_channel);
+
+  /// @brief Detaches dout from the I2S signal and drives it low
+  void park_dout_pin_();
+
+  /// @brief Deletes the I2S channel and parks dout; the caller holds the bus lock
+  void delete_channel_();
 
   /// @brief Called in loop() when the task has stopped. Override for mode-specific cleanup.
   virtual void on_task_stopped() {}
 
-  /// @brief Apply software volume control using Q15 fixed-point scaling.
+  /// @brief Rebuilds the lockstep queues in place: disables the channel, credits every in-flight real frame as
+  /// played now, empties both queues, preloads silence through ``preload`` and re-enables the channel. Speaker
+  /// task only.
+  /// @param extra_frames Real frames the caller consumed that never reached a write record
+  /// @param preload Callable returning true once every DMA descriptor holds silence with a matching record
+  /// @return false if the preload or the channel enable failed; the caller should restart the task
+  template<typename F> bool resync_lockstep_(uint32_t extra_frames, F &&preload) {
+    this->drain_lockstep_(extra_frames);
+    return preload() && (i2s_channel_enable(this->tx_handle_) == ESP_OK);
+  }
+
+  /// @brief Disables the channel, credits ``extra_frames`` plus every real frame still recorded as in flight,
+  /// and empties both lockstep queues.
+  void drain_lockstep_(uint32_t extra_frames);
+
+  /// @brief Takes and logs a lockstep error the ISR raised. Speaker task only.
+  /// @return Whether the lockstep needs a resync
+  bool take_lockstep_error_();
+
+  /// @brief Clears the lockstep errors. Only while the channel is disabled.
+  void clear_lockstep_errors_() {
+    this->dropped_event_.store(0, std::memory_order_relaxed);
+    this->late_buffer_.store(0, std::memory_order_relaxed);
+  }
+
+  /// @brief Clears TASK_IDLE if audio is waiting or the speaker is paused. Speaker task only; while it returns true,
+  /// do not wait on the source, or is_played_out() can miss audio in flight.
+  /// @return Whether the task is still idle
+  bool leave_idle_if_needed_(uint32_t event_group_bits, const audio::RingBufferAudioSource &audio_source);
+
+  /// @brief Sets TASK_IDLE once no real audio is queued for DMA and the source is empty. Speaker task only.
+  void enter_idle_if_drained_(uint32_t pending_real_dma_buffers, const audio::RingBufferAudioSource &audio_source);
+
+  /// @brief Apply software volume control by running the samples through the gain ramp. Called from the
+  /// speaker task only.
   /// @param data Pointer to audio sample data (modified in place)
   /// @param bytes_read Number of bytes of audio data
   void apply_software_volume_(uint8_t *data, size_t bytes_read);
 
+  /// @brief Whether 16-bit mono samples in this format need the ESP32 (non-variant) pair swap.
+  static bool esp32_mono_swap_needed(const audio::AudioStreamInfo &stream_info);
+  /// @brief Whether the output is 16-bit mono on the original ESP32, which sends each pair of samples swapped.
+  bool esp32_mono_swap_needed_() const { return esp32_mono_swap_needed(this->output_stream_info_); }
+
   /// @brief Swap adjacent 16-bit mono samples for ESP32 (non-variant) hardware quirk.
-  /// Only applies when running on original ESP32 with 16-bit mono output. Operates on the data that is
-  /// handed to the I2S peripheral, so the check uses the output (post-narrowing) stream info.
+  /// Only applies when esp32_mono_swap_needed_() is true. `data` must start on a DMA word and hold whole pairs.
   /// @param data Pointer to audio sample data (modified in place)
   /// @param bytes_read Number of bytes of audio data
   void swap_esp32_mono_samples_(uint8_t *data, size_t bytes_read);
@@ -147,20 +218,35 @@ class I2SAudioSpeakerBase : public I2SAudioOut, public speaker::Speaker, public 
   QueueHandle_t i2s_event_queue_{nullptr};
   QueueHandle_t write_records_queue_{nullptr};
 
+  /// The speaker task sets the ring buffer while play() and has_buffered_data() lock it from other tasks
+  std::shared_ptr<ring_buffer::RingBuffer> lock_ring_buffer_() const;
+  void set_ring_buffer_(const std::shared_ptr<ring_buffer::RingBuffer> &ring_buffer);
+
   std::weak_ptr<ring_buffer::RingBuffer> audio_ring_buffer_;
 
   uint32_t buffer_duration_ms_;
 
   optional<uint32_t> timeout_;
 
-  bool pause_state_{false};
+  // A format start_i2s_driver() refused. Those checks compare against fixed settings, so it can never start.
+  optional<audio::AudioStreamInfo> rejected_stream_info_;
 
-  int32_t q31_volume_factor_{INT32_MAX};
+  bool pause_state_{false};
+  bool keep_alive_{false};
+  bool drain_keeps_running_{false};
+  // Lockstep errors the ISR raises for the speaker task: a completion event dropped from a full queue, and a buffer
+  // the DMA started before it was written
+  std::atomic<uint8_t> dropped_event_{0};
+  std::atomic<uint8_t> late_buffer_{0};
+
+  // Smooths software gain changes. The main loop posts targets, the speaker task processes;
+  // GainRamp's mailbox makes that safe. The main loop is the only poster.
+  esp_audio_libs::gain::GainRamp gain_ramp_;
 
   audio::AudioStreamInfo current_stream_info_;  // Format of the audio in the ring buffer (the I2S input)
   // Format actually clocked out of the I2S peripheral. Same channel count and sample rate as
-  // current_stream_info_, but the bits per sample may be narrower when the incoming stream is wider than
-  // the speaker's configured slot bit width. Set by start_i2s_driver before the speaker task starts.
+  // current_stream_info_, but the bits per sample may be converted to the speaker's configured slot bit width.
+  // Set by start_i2s_driver before the speaker task starts.
   audio::AudioStreamInfo output_stream_info_;
 
   gpio_num_t dout_pin_;

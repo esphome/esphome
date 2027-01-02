@@ -7,17 +7,14 @@
 
 namespace esphome::sgp4x {
 
-static const char *const TAG = "sgp4x";
+ESPHOME_LOG_TAG(TAG, "sgp4x");
 
 void SGP4xComponent::setup() {
   // Serial Number identification
   uint16_t raw_serial_number[3];
-  if (!this->get_register(SGP4X_CMD_GET_SERIAL_ID, raw_serial_number, 3, 1)) {
-    ESP_LOGE(TAG, "Get serial number failed");
-    this->error_code_ = SERIAL_NUMBER_IDENTIFICATION_FAILED;
-    this->mark_failed();
+  if (!this->setup_check(this->get_register(SGP4X_CMD_GET_SERIAL_ID, raw_serial_number, 3, 1),
+                         LOG_STR("Get serial number failed")))
     return;
-  }
   this->serial_number_ = (uint64_t(raw_serial_number[0]) << 32) | (uint64_t(raw_serial_number[1]) << 16) |
                          (uint64_t(raw_serial_number[2]));
   ESP_LOGD(TAG, "Serial number: %" PRIu64, this->serial_number_);
@@ -26,7 +23,7 @@ void SGP4xComponent::setup() {
   uint16_t featureset;
   if (!this->get_register(SGP4X_CMD_GET_FEATURESET, featureset, 1)) {
     ESP_LOGD(TAG, "Get feature set failed");
-    this->mark_failed();
+    this->mark_failed(LOG_STR(ESP_LOG_MSG_COMM_FAIL));
     return;
   }
   featureset &= 0x1FF;
@@ -44,7 +41,7 @@ void SGP4xComponent::setup() {
     this->measure_time_ = SGP41_MEASURE_TIME;
   } else {
     ESP_LOGD(TAG, "Unknown feature set 0x%0X", featureset);
-    this->mark_failed();
+    this->mark_failed(LOG_STR("Unknown feature set"));
     return;
   }
 
@@ -64,6 +61,7 @@ void SGP4xComponent::setup() {
         nox_tuning_params_.value().std_initial, nox_tuning_params_.value().gain_factor);
   }
 
+#ifdef USE_SGP4X_PREFERENCES
   if (this->store_baseline_) {
     // Initialize storage timestamp
     this->seconds_since_last_store_ = 0;
@@ -90,6 +88,7 @@ void SGP4xComponent::setup() {
       }
     }
   }
+#endif
 
   this->self_test_();
 
@@ -110,12 +109,8 @@ void SGP4xComponent::setup() {
 
 void SGP4xComponent::self_test_() {
   ESP_LOGD(TAG, "Starting self-test");
-  if (!this->write_command(SGP4X_CMD_SELF_TEST)) {
-    this->error_code_ = COMMUNICATION_FAILED;
-    ESP_LOGD(TAG, ESP_LOG_MSG_COMM_FAIL);
-    this->mark_failed();
+  if (!this->setup_check(this->write_command(SGP4X_CMD_SELF_TEST)))
     return;
-  }
 
   this->set_timeout(SGP4X_SELF_TEST_TIME, [this]() {
     uint16_t reply = 0;
@@ -123,9 +118,8 @@ void SGP4xComponent::self_test_() {
     // failures
     bool passed = this->read_data(reply) && (this->sgp_type_ == SGP41 ? (reply & 0x0003) == 0 : (reply >> 8) == 0xD4);
     if (!passed) {
-      this->error_code_ = SELF_TEST_FAILED;
       ESP_LOGW(TAG, "Self-test failed (0x%X)", reply);
-      this->mark_failed();
+      this->mark_failed(LOG_STR("Self-test failed"));
       return;
     }
 
@@ -140,6 +134,7 @@ void SGP4xComponent::update_gas_indices_() {
   if (this->nox_sensor_ != nullptr)
     this->nox_index_ = this->nox_algorithm_.process(this->nox_sraw_);
   ESP_LOGV(TAG, "VOC: %" PRId32 ", NOx: %" PRId32, this->voc_index_, this->nox_index_);
+#ifdef USE_SGP4X_PREFERENCES
   // Store baselines once the minimum interval has passed and the state has drifted from the stored copy;
   // both conditions limit flash wear
   if (this->store_baseline_ && this->seconds_since_last_store_ > SHORTEST_BASELINE_STORE_INTERVAL) {
@@ -158,6 +153,7 @@ void SGP4xComponent::update_gas_indices_() {
       }
     }
   }
+#endif
 
   if (this->samples_read_ < this->samples_to_stabilize_) {
     this->samples_read_++;
@@ -167,24 +163,17 @@ void SGP4xComponent::update_gas_indices_() {
 }
 
 void SGP4xComponent::measure_raw_() {
-  float humidity = NAN;
-
   if (!this->self_test_complete_) {
     ESP_LOGW(TAG, "Self-test incomplete");
     return;
   }
-  if (this->humidity_sensor_ != nullptr) {
-    humidity = this->humidity_sensor_->state;
-  }
-  if (std::isnan(humidity) || humidity < 0.0f || humidity > 100.0f) {
+  float humidity = sensor::source_value(this->humidity_sensor_, 0.0f, 100.0f);
+  if (std::isnan(humidity)) {
     humidity = 50;
   }
 
-  float temperature = NAN;
-  if (this->temperature_sensor_ != nullptr) {
-    temperature = float(this->temperature_sensor_->state);
-  }
-  if (std::isnan(temperature) || temperature < -40.0f || temperature > 85.0f) {
+  float temperature = sensor::source_value(this->temperature_sensor_, -40.0f, 85.0f);
+  if (std::isnan(temperature)) {
     temperature = 25;
   }
 
@@ -264,22 +253,7 @@ void SGP4xComponent::dump_config() {
   LOG_I2C_DEVICE(this);
   ESP_LOGCONFIG(TAG, "  Store baseline: %s", YESNO(this->store_baseline_));
 
-  if (this->is_failed()) {
-    switch (this->error_code_) {
-      case COMMUNICATION_FAILED:
-        ESP_LOGW(TAG, ESP_LOG_MSG_COMM_FAIL);
-        break;
-      case SERIAL_NUMBER_IDENTIFICATION_FAILED:
-        ESP_LOGW(TAG, "Get serial number failed");
-        break;
-      case SELF_TEST_FAILED:
-        ESP_LOGW(TAG, "Self-test failed");
-        break;
-      default:
-        ESP_LOGW(TAG, "Unknown error");
-        break;
-    }
-  } else {
+  if (!this->is_failed()) {
     ESP_LOGCONFIG(TAG,
                   "  Type: %s\n"
                   "  Serial number: %" PRIu64 "\n"
@@ -288,16 +262,10 @@ void SGP4xComponent::dump_config() {
                   GasIndexAlgorithm_INITIAL_BLACKOUT);
   }
   LOG_UPDATE_INTERVAL(this);
-
-  ESP_LOGCONFIG(TAG, "  Compensation:");
-  if (this->humidity_sensor_ != nullptr || this->temperature_sensor_ != nullptr) {
-    LOG_SENSOR("    ", "Temperature Source:", this->temperature_sensor_);
-    LOG_SENSOR("    ", "Humidity Source:", this->humidity_sensor_);
-  } else {
-    ESP_LOGCONFIG(TAG, "    No source configured");
+  LOG_SUB_SENSORS(this);
+  if (this->humidity_sensor_ == nullptr && this->temperature_sensor_ == nullptr) {
+    ESP_LOGCONFIG(TAG, "  Compensation: No source configured");
   }
-  LOG_SENSOR("  ", "VOC", this->voc_sensor_);
-  LOG_SENSOR("  ", "NOx", this->nox_sensor_);
 }
 
 }  // namespace esphome::sgp4x

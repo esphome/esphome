@@ -23,7 +23,9 @@ enum SX127xReg : uint8_t {
   // FSK/OOK registers
   REG_RX_CONFIG = 0x0D,
   REG_RSSI_THRESH = 0x10,
+  REG_RSSI_VALUE_FSK = 0x11,
   REG_RX_BW = 0x12,
+  REG_AFC_BW = 0x13,
   REG_OOK_PEAK = 0x14,
   REG_OOK_FIX = 0x15,
   REG_OOK_AVG = 0x16,
@@ -45,6 +47,8 @@ enum SX127xReg : uint8_t {
   REG_PAYLOAD_LENGTH_LSB = 0x32,
   REG_FIFO_THRESH = 0x35,
   REG_IMAGE_CAL = 0x3B,
+  REG_IRQ_FLAGS_1 = 0x3E,
+  REG_IRQ_FLAGS2 = 0x3F,
   // LoRa registers
   REG_FIFO_ADDR_PTR = 0x0D,
   REG_FIFO_TX_BASE_ADDR = 0x0E,
@@ -131,6 +135,7 @@ enum SX127xDioMapping1 : uint8_t {
   DIO0_MAPPING_01 = 0x40,
   DIO0_MAPPING_10 = 0x80,
   DIO0_MAPPING_11 = 0xC0,
+  DIO1_MAPPING_FIFO_EMPTY = 0x10,
 };
 
 enum SX127xRxConfig : uint8_t {
@@ -233,6 +238,7 @@ enum SX127xPacketConfig2 : uint8_t {
 enum SX127xFifoThresh : uint8_t {
   TX_START_FIFO_EMPTY = 0x80,
   TX_START_FIFO_LEVEL = 0x00,
+  FIFO_THRESHOLD_HALF = 0x20,
 };
 
 enum SX127xImageCal : uint8_t {
@@ -259,6 +265,25 @@ enum SX127xIrqFlags : uint8_t {
   CAD_DETECTED = 0x01,
 };
 
+enum SX127xIrqFlags1 : uint8_t {
+  IRQ_FLAGS_1_PREAMBLE_DETECT = 0x02,
+  IRQ_FLAGS_1_SYNC_ADDRESS_MATCH = 0x01,
+};
+
+enum SX127xModemStat : uint8_t {
+  MODEM_STAT_SIGNAL_DETECTED = 0x01,
+  MODEM_STAT_SIGNAL_SYNCHRONIZED = 0x02,
+  MODEM_STAT_HEADER_VALID = 0x08,
+};
+
+enum SX127xIrqFlags2 : uint8_t {
+  FIFO_EMPTY = 0x40,
+  FIFO_LEVEL = 0x20,
+  FIFO_OVERRUN = 0x10,
+  PACKET_SENT = 0x08,
+  PAYLOAD_READY = 0x04,
+};
+
 enum SX127xModemCfg1 : uint8_t {
   BW_7_8 = 0x00,
   BW_10_4 = 0x10,
@@ -280,7 +305,7 @@ enum SX127xModemCfg1 : uint8_t {
 
 enum SX127xModemCfg2 : uint8_t {
   SPREADING_FACTOR_SHIFT = 4,
-  TX_CONTINOUS_MODE = 0x08,
+  TX_CONTINUOUS_MODE = 0x08,
   RX_PAYLOAD_CRC_ON = 0x04,
   RX_PAYLOAD_CRC_OFF = 0x00,
 };

@@ -28,10 +28,7 @@ CONFIG_SCHEMA = {
 
 
 async def to_code(config: ConfigType) -> None:
-    LD2412_component = await cg.get_variable(config[CONF_LD2412_ID])
-    if version_config := config.get(CONF_VERSION):
-        sens = await text_sensor.new_text_sensor(version_config)
-        cg.add(LD2412_component.set_version_text_sensor(sens))
-    if mac_address_config := config.get(CONF_MAC_ADDRESS):
-        sens = await text_sensor.new_text_sensor(mac_address_config)
-        cg.add(LD2412_component.set_mac_text_sensor(sens))
+    hub = await cg.get_variable(config[CONF_LD2412_ID])
+    await text_sensor.sub_text_sensors(config, hub=hub).each(
+        CONF_VERSION, CONF_MAC_ADDRESS
+    )

@@ -6,6 +6,7 @@
 
 #include "core/lv_global.h"
 #include "core/lv_obj_class_private.h"
+#include "core/lv_obj_private.h"
 
 #include <numeric>
 
@@ -13,7 +14,7 @@ static void *lv_alloc_draw_buf(size_t size, bool internal);
 static void *draw_buf_alloc_cb(size_t size, lv_color_format_t color_format) { return lv_alloc_draw_buf(size, false); };
 
 namespace esphome::lvgl {
-static const char *const TAG = "lvgl";
+ESPHOME_LOG_TAG(TAG, "lvgl");
 
 static const size_t MIN_BUFFER_FRAC = 8;     // buffer must be at least 1/8 of the display size
 static const size_t MIN_BUFFER_SIZE = 2048;  // Sensible minimum buffer size
@@ -91,7 +92,9 @@ void LvglComponent::set_rotation(display::DisplayRotation rotation) {
   this->rotation_ = rotation;
   if (this->is_ready()) {
     this->set_resolution_();
+#ifdef USE_LVGL_ORIENTATION_TRIGGER
     this->update_orientation_();
+#endif
     lv_obj_update_layout(this->get_screen_active());
     lv_obj_invalidate(this->get_screen_active());
   }
@@ -154,11 +157,13 @@ void LvglComponent::render_end_cb(lv_event_t *event) {
   comp->draw_end_();
 }
 
+#ifdef USE_LVGL_DRAW_START_TRIGGER
 void LvglComponent::render_start_cb(lv_event_t *event) {
   ESP_LOGVV(TAG, "Draw start");
   auto *comp = static_cast<LvglComponent *>(lv_event_get_user_data(event));
   comp->draw_start_();
 }
+#endif
 
 lv_event_code_t lv_update_event;  // NOLINT
 void LvglComponent::dump_config() {
@@ -189,10 +194,14 @@ void LvglComponent::set_paused(bool paused, bool show_snow) {
     lv_display_trigger_activity(this->disp_);  // resets the inactivity time
     lv_obj_invalidate(lv_screen_active());
   }
+#ifdef USE_LVGL_PAUSE_TRIGGER
   if (paused && this->pause_callback_ != nullptr)
-    this->pause_callback_->trigger();
+    this->pause_callback_();
+#endif
+#ifdef USE_LVGL_RESUME_TRIGGER
   if (!paused && this->resume_callback_ != nullptr)
-    this->resume_callback_->trigger();
+    this->resume_callback_();
+#endif
 }
 
 void LvglComponent::esphome_lvgl_init() {
@@ -223,6 +232,36 @@ void LvglComponent::add_event_cb(lv_obj_t *obj, event_callback_t callback, lv_ev
   add_event_cb(obj, callback, event1, user_data);
   add_event_cb(obj, callback, event2, user_data);
   add_event_cb(obj, callback, event3, user_data);
+}
+
+void LvglComponent::lv_obj_set_custom_flag(lv_obj_t *obj, lv_obj_flag_t flag, bool value) {
+  // LVGL 9.6 keeps these flags in spec_attr->user_flags, in the same bits as its deprecated lv_obj_add_flag()
+  uint8_t mask;
+  switch (flag) {
+    case LV_OBJ_FLAG_LAYOUT_2:
+      mask = 1 << 1;
+      break;
+    case LV_OBJ_FLAG_WIDGET_1:
+      mask = 1 << 2;
+      break;
+    case LV_OBJ_FLAG_WIDGET_2:
+      mask = 1 << 3;
+      break;
+    default:
+      return;
+  }
+  if (value) {
+    lv_obj_spec_attr_t *spec_attr = lv_obj_allocate_spec_attr(obj);
+    if (spec_attr == nullptr)
+      return;
+    spec_attr->user_flags |= mask;
+  } else if (obj->spec_attr != nullptr) {
+    obj->spec_attr->user_flags &= ~mask;
+  }
+  if (flag == LV_OBJ_FLAG_LAYOUT_2) {
+    lv_obj_mark_layout_as_dirty(lv_obj_get_parent(obj));
+    lv_obj_mark_layout_as_dirty(obj);
+  }
 }
 
 void LvglComponent::add_page(LvPageType *page) {
@@ -408,8 +447,7 @@ void LvglComponent::draw_buffer_(const lv_area_t *area, lv_color_data *ptr) {
     ptr = dst;
   }
   for (auto *display : this->displays_) {
-    display->draw_pixels_at(x1, y1, width, height, (const uint8_t *) ptr, display::COLOR_ORDER_RGB, LV_BITNESS,
-                            this->big_endian_);
+    display->draw_pixels_at(x1, y1, width, height, (const uint8_t *) ptr, LV_BITNESS, this->big_endian_);
   }
 }
 
@@ -426,16 +464,18 @@ void LvglComponent::flush_cb_(lv_display_t *disp_drv, const lv_area_t *area, uin
   lv_display_flush_ready(disp_drv);
 }
 
-IdleTrigger::IdleTrigger(LvglComponent *parent, TemplatableFn<uint32_t> timeout) : timeout_(timeout) {
-  parent->add_on_idle_callback([this](uint32_t idle_time) {
-    if (!this->is_idle_ && idle_time > this->timeout_.value()) {
-      this->is_idle_ = true;
-      this->trigger();
-    } else if (this->is_idle_ && idle_time < this->timeout_.value()) {
-      this->is_idle_ = false;
-    }
-  });
+#ifdef USE_LVGL_IDLE_TRIGGER
+bool IdleDetector::check(LvglComponent *parent, uint32_t timeout) {
+  uint32_t idle_time = parent->get_idle_time();
+  if (!this->is_idle_ && idle_time > timeout) {
+    this->is_idle_ = true;
+    return true;
+  }
+  if (this->is_idle_ && idle_time < timeout)
+    this->is_idle_ = false;
+  return false;
 }
+#endif
 
 #ifdef USE_LVGL_TOUCHSCREEN
 LVTouchListener::LVTouchListener(uint16_t long_press_time, uint16_t long_press_repeat_time, LvglComponent *parent) {
@@ -649,7 +689,9 @@ void LvButtonMatrixType::set_obj(lv_obj_t *lv_obj) {
 
 #ifdef USE_LVGL_KEYBOARD
 static const char *const KB_SPECIAL_KEYS[] = {
-    "abc", "ABC", "1#",
+    "abc",
+    "ABC",
+    "1#",
     // maybe add other special keys here
 };
 
@@ -680,8 +722,10 @@ void LvKeyboardType::set_obj(lv_obj_t *lv_obj) {
 #endif  // USE_LVGL_KEYBOARD
 
 void LvglComponent::draw_end_() {
+#ifdef USE_LVGL_DRAW_END_TRIGGER
   if (this->draw_end_callback_ != nullptr)
-    this->draw_end_callback_->trigger();
+    this->draw_end_callback_();
+#endif
   // Only reachable once the display is idle again: while busy, the display's refr_timer_ is
   // paused (see loop()), so LVGL never renders/flushes and this event never fires.
   if (this->update_when_display_idle_) {
@@ -779,16 +823,18 @@ void LvglComponent::set_resolution_() const {
   lv_display_set_resolution(this->disp_, width, height);
 }
 
+#ifdef USE_LVGL_ORIENTATION_TRIGGER
 void LvglComponent::update_orientation_() {
   // A square display is treated as landscape.
   auto orientation = this->get_width() >= this->get_height() ? Orientation::LANDSCAPE : Orientation::PORTRAIT;
   if (orientation == this->orientation_)
     return;
   this->orientation_ = orientation;
-  auto *trigger = orientation == Orientation::LANDSCAPE ? this->landscape_callback_ : this->portrait_callback_;
-  if (trigger != nullptr)
-    trigger->trigger();
+  auto *callback = orientation == Orientation::LANDSCAPE ? this->landscape_callback_ : this->portrait_callback_;
+  if (callback != nullptr)
+    callback();
 }
+#endif
 
 void LvglComponent::setup() {
   auto *display = this->displays_[0];
@@ -801,7 +847,9 @@ void LvglComponent::setup() {
   auto frac = this->buffer_frac_;
   if (frac == 0)
     frac = 1;
-  auto buf_bytes = clamp_at_least(width * height / frac * LV_COLOR_DEPTH / 8, MIN_BUFFER_SIZE);
+  // LVGL will round an area's size up to LV_DRAW_BUF_ALIGN, so the buffer must be a multiple of it
+  size_t buf_bytes =
+      LV_ROUND_UP(clamp_at_least(width * height / frac * LV_COLOR_DEPTH / 8, MIN_BUFFER_SIZE), LV_DRAW_BUF_ALIGN);
   void *buffer = nullptr;
   // for small buffers, try to allocate in internal memory first to improve performance
   if (this->buffer_frac_ >= MIN_BUFFER_FRAC / 2)
@@ -811,7 +859,7 @@ void LvglComponent::setup() {
   // if specific buffer size not set and can't get 100%, try for a smaller one
   if (buffer == nullptr && this->buffer_frac_ == 0) {
     frac = MIN_BUFFER_FRAC;
-    buf_bytes /= MIN_BUFFER_FRAC;
+    buf_bytes = LV_ROUND_UP(buf_bytes / MIN_BUFFER_FRAC, LV_DRAW_BUF_ALIGN);
     buffer = lv_alloc_draw_buf(buf_bytes, false);  // NOLINT
   }
   this->buffer_frac_ = frac;
@@ -822,7 +870,7 @@ void LvglComponent::setup() {
   }
   this->draw_buf_ = static_cast<uint8_t *>(buffer);
   this->set_resolution_();
-  lv_display_set_color_format(this->disp_, LV_COLOR_FORMAT_RGB565);
+  lv_display_set_color_format(this->disp_, LV_COLOR_FORMAT_DEFAULT);
   lv_display_set_flush_cb(this->disp_, static_flush_cb);
   lv_display_set_user_data(this->disp_, this);
   lv_display_add_event_cb(this->disp_, rounder_cb, LV_EVENT_INVALIDATE_AREA, this);
@@ -845,17 +893,23 @@ void LvglComponent::setup() {
     }
 #endif
   }
+#ifdef USE_LVGL_DRAW_START_TRIGGER
   if (this->draw_start_callback_ != nullptr) {
     lv_display_add_event_cb(this->disp_, render_start_cb, LV_EVENT_RENDER_START, this);
   }
-  if (this->draw_end_callback_ != nullptr || this->update_when_display_idle_) {
+#endif
+  bool render_end = this->update_when_display_idle_;
+#ifdef USE_LVGL_DRAW_END_TRIGGER
+  render_end |= this->draw_end_callback_ != nullptr;
+#endif
+  if (render_end) {
     lv_display_add_event_cb(this->disp_, render_end_cb, LV_EVENT_REFR_READY, this);
   }
   this->refr_timer_ = lv_display_get_refr_timer(this->disp_);
   lv_timer_set_period(this->refr_timer_, this->refr_timer_period_);
 #if LV_USE_LOG
   lv_log_register_print_cb([](lv_log_level_t level, const char *buf) {
-    auto next = strchr(buf, ')');
+    auto *next = strchr(buf, ')');
     if (next != nullptr)
       buf = next + 1;
     while (isspace(*buf))
@@ -867,7 +921,9 @@ void LvglComponent::setup() {
 #endif
   this->show_page(0, LV_SCREEN_LOAD_ANIM_NONE, 0);
   lv_display_trigger_activity(this->disp_);
+#ifdef USE_LVGL_ORIENTATION_TRIGGER
   this->update_orientation_();
+#endif
 }
 
 void LvglComponent::update() {
@@ -875,7 +931,10 @@ void LvglComponent::update() {
   if (this->is_paused()) {
     return;
   }
-  this->idle_callbacks_.call(lv_display_get_inactive_time(this->disp_));
+#ifdef USE_LVGL_IDLE_TRIGGER
+  this->idle_time_ = lv_display_get_inactive_time(this->disp_);
+  this->idle_callbacks_.call();
+#endif
 }
 
 void LvglComponent::loop() {
@@ -978,6 +1037,13 @@ lv_color_t lv_grad_calculate_color(const lv_grad_dsc_t *dsc, int32_t pos) {
 }
 #endif  // USE_LVGL_GRADIENT
 
+#ifdef USE_LVGL_MENU
+bool lv_menu_back_button_is_root_click(lv_obj_t *menu, lv_event_t *e) {
+  return lv_event_get_code(e) == LV_EVENT_CLICKED &&
+         lv_menu_back_button_is_root(menu, static_cast<lv_obj_t *>(lv_event_get_target(e)));
+}
+#endif  // USE_LVGL_MENU
+
 lv_point_t LvglComponent::get_touch_relative_to_obj(lv_obj_t *obj) {
   auto *indev = lv_indev_get_act();
   if (indev == nullptr) {
@@ -994,6 +1060,7 @@ lv_point_t LvglComponent::get_touch_relative_to_obj(lv_obj_t *obj) {
 
 static void lv_container_constructor(const lv_obj_class_t *class_p, lv_obj_t *obj) {
   LV_TRACE_OBJ_CREATE("begin");
+  lv_obj_set_clickable(obj, false);
   LV_UNUSED(class_p);
 }
 
@@ -1036,7 +1103,7 @@ void lv_mem_init() {}
 
 void lv_mem_deinit() {}
 
-#if defined(USE_HOST) || defined(USE_RP2) || defined(USE_ESP8266)
+#ifndef USE_ESP32
 void *lv_malloc_core(size_t size) {
   auto *ptr = malloc(size);  // NOLINT
   if (ptr == nullptr) {
@@ -1052,7 +1119,7 @@ static void *lv_alloc_draw_buf(size_t size, bool internal) {
   return malloc(size);  // NOLINT
 }
 
-#elif defined(USE_ESP32)
+#else
 static unsigned cap_bits = MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT;  // NOLINT
 
 static void *lv_alloc_draw_buf(size_t size, bool internal) {

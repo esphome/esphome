@@ -2,6 +2,7 @@
 
 #ifdef USE_ESP32
 
+#include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 
 #include <cmath>
@@ -9,7 +10,7 @@
 
 namespace esphome::sound_level {
 
-static const char *const TAG = "sound_level";
+ESPHOME_LOG_TAG(TAG, "sound_level");
 
 static const uint32_t MAX_FILL_DURATION_MS = 30;
 static const uint32_t RING_BUFFER_DURATION_MS = 120;
@@ -22,16 +23,17 @@ void SoundLevelComponent::dump_config() {
                 "Sound Level Component:\n"
                 "  Measurement Duration: %" PRIu32 " ms",
                 measurement_duration_ms_);
-  LOG_SENSOR("  ", "Peak:", this->peak_sensor_);
-
-  LOG_SENSOR("  ", "RMS:", this->rms_sensor_);
+  LOG_SUB_SENSORS(this);
 }
 
+// Guards ring_buffer_, which the main loop replaces while the microphone task locks it
+static Mutex ring_buffer_lock;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
 void SoundLevelComponent::setup() {
-  this->microphone_source_->add_data_callback([this](const std::vector<uint8_t> &data) {
-    std::shared_ptr<ring_buffer::RingBuffer> temp_ring_buffer = this->ring_buffer_.lock();
+  this->microphone_source_->add_data_callback([this](const microphone::AudioCapture &capture) {
+    std::shared_ptr<ring_buffer::RingBuffer> temp_ring_buffer = locked_lock(ring_buffer_lock, this->ring_buffer_);
     if (temp_ring_buffer != nullptr) {
-      temp_ring_buffer->write((void *) data.data(), data.size());
+      temp_ring_buffer->write((void *) capture.data.data(), capture.data.size());
     }
   });
 
@@ -60,12 +62,8 @@ void SoundLevelComponent::loop() {
       this->stop_();
 
       // Reset sensor outputs
-      if (this->peak_sensor_ != nullptr) {
-        this->peak_sensor_->publish_state(NAN);
-      }
-      if (this->rms_sensor_ != nullptr) {
-        this->rms_sensor_->publish_state(NAN);
-      }
+      PUBLISH_STATE(this->peak_sensor_, NAN);
+      PUBLISH_STATE(this->rms_sensor_, NAN);
 
       // Reset accumulators
       this->squared_peak_ = 0;
@@ -81,8 +79,7 @@ void SoundLevelComponent::loop() {
   }
 
   // Expose a chunk of the ring buffer's internal storage - don't block to avoid slowing the main loop.
-  // pre_shift is ignored by RingBufferAudioSource (no intermediate transfer buffer to compact).
-  this->audio_source_->fill(0, false);
+  this->audio_source_->fill(0);
 
   if (this->audio_source_->available() == 0) {
     // No new audio available for processing
@@ -166,12 +163,12 @@ bool SoundLevelComponent::start_() {
 
   // Allocate a ring buffer for the microphone callback to write into. Round the size down to a multiple
   // of bytes_per_frame so the wrap boundary stays frame-aligned and avoids unnecessary single-frame splices.
-  this->ring_buffer_.reset();  // Reset pointer to any previous ring buffer allocation
   const size_t ring_buffer_size =
       (stream_info.ms_to_bytes(RING_BUFFER_DURATION_MS) / bytes_per_frame) * bytes_per_frame;
-  std::shared_ptr<ring_buffer::RingBuffer> temp_ring_buffer = ring_buffer::RingBuffer::create(ring_buffer_size);
+  std::shared_ptr<ring_buffer::RingBuffer> temp_ring_buffer =
+      ring_buffer::RingBuffer::create(ring_buffer_size, bytes_per_frame);
   if (temp_ring_buffer == nullptr) {
-    this->status_momentary_error("ring_buffer", 15000);
+    this->status_momentary_error(15000);
     return false;
   }
 
@@ -180,10 +177,10 @@ bool SoundLevelComponent::start_() {
   this->audio_source_ = audio::RingBufferAudioSource::create(
       temp_ring_buffer, stream_info.ms_to_bytes(MAX_FILL_DURATION_MS), static_cast<uint8_t>(bytes_per_frame));
   if (this->audio_source_ == nullptr) {
-    this->status_momentary_error("audio_source", 15000);
+    this->status_momentary_error(15000);
     return false;
   }
-  this->ring_buffer_ = temp_ring_buffer;
+  locked_replace(ring_buffer_lock, this->ring_buffer_, temp_ring_buffer);
 
   this->status_clear_error();
   return true;

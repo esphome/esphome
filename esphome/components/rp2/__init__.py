@@ -1,12 +1,11 @@
 from collections.abc import Callable
 import logging
 from pathlib import Path
-import re
 from string import ascii_letters, digits
-import subprocess
 from typing import Any
 
 import esphome.codegen as cg
+from esphome.components import network
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_BOARD,
@@ -34,12 +33,14 @@ from esphome.core import (
 from esphome.core.config import BOARD_MAX_LENGTH
 from esphome.helpers import copy_file_if_changed, read_file, write_file_if_changed
 from esphome.platformio.toolchain import copy_ccache_script
+from esphome.stacktrace import process_crash_handler_line as process_stacktrace  # noqa: F401
 from esphome.storage_json import StorageJSON
 from esphome.types import ConfigType
 
 from . import boards
 from .const import (
     KEY_BOARD,
+    KEY_LWIP_EXTRA_OPTS,
     KEY_LWIP_OPTS,
     KEY_PIO_FILES,
     KEY_RP2,
@@ -57,6 +58,7 @@ from .gpio import rp2_pin_to_code  # noqa: F401
 _LOGGER = logging.getLogger(__name__)
 CODEOWNERS = ["@jesserockz"]
 AUTO_LOAD = ["preferences"]
+DOMAIN = "rp2"
 IS_TARGET_PLATFORM = True
 
 # Legacy top-level YAML keys that route here. The framework
@@ -96,6 +98,18 @@ def board_id_has_wifi(board_id: str) -> bool:
     if board_info is None:
         return True
     return board_info.get("wifi", False)
+
+
+def board_id_has_psram(board_id: str) -> bool:
+    """Return whether Arduino-Pico supports PSRAM on this board.
+
+    Allow unknown custom boards. Drivers must still check allocation at runtime
+    because the physical chip may be absent.
+    """
+    board_info = boards.BOARDS.get(board_id)
+    if board_info is None:
+        return True
+    return board_info.get("psram", False)
 
 
 def set_core_data(config: ConfigType) -> ConfigType:
@@ -194,23 +208,25 @@ def _parse_platform_version(value: Any) -> str:
 #  * The new version needs to be thoroughly validated before changing the
 #    recommended version as otherwise a bunch of devices could be bricked
 #  * For all constants below, update platformio.ini (in this repo)
+#  * rp2_pio pins its own pioasm build (PIOASM_REPO_VERSION in rp2_pio/__init__.py); check
+#    https://github.com/earlephilhower/pico-quick-toolchain/releases for a matching release
 
 # The default/recommended arduino framework version
 #  - https://github.com/earlephilhower/arduino-pico/releases
-RECOMMENDED_ARDUINO_FRAMEWORK_VERSION = cv.Version(6, 0, 0)
+RECOMMENDED_ARDUINO_FRAMEWORK_VERSION = cv.Version(6, 5, 0)
 
 # The raspberrypi platform version to use for arduino frameworks
 #  - https://github.com/maxgerhardt/platform-raspberrypi/tags
-# develop-branch commit carrying the arduino-pico 6.0.0 / pico-quick-toolchain
-# 5.0.0 (GCC 16.1) update; replace with a release tag when one is cut
-RECOMMENDED_ARDUINO_PLATFORM_VERSION = "9c167c6b8aac4f4cfa6d55a0c4e5b848795150c0"
+# develop-branch commit whose board JSON matches arduino-pico 6.5.0 (CYW43 pin
+# flags, RP2040 at 200 MHz); replace with a release tag when one is cut
+RECOMMENDED_ARDUINO_PLATFORM_VERSION = "b106a2793bfc7d17ad6914f17bc8c8e2ddafb723"
 
 
 def _arduino_check_versions(value: ConfigType) -> ConfigType:
     value = value.copy()
     lookups = {
-        "dev": (cv.Version(6, 0, 0), "https://github.com/earlephilhower/arduino-pico"),
-        "latest": (cv.Version(6, 0, 0), None),
+        "dev": (cv.Version(6, 5, 0), "https://github.com/earlephilhower/arduino-pico"),
+        "latest": (cv.Version(6, 5, 0), None),
         "recommended": (RECOMMENDED_ARDUINO_FRAMEWORK_VERSION, None),
     }
 
@@ -303,9 +319,8 @@ CONFIG_SCHEMA = cv.All(
             ),
             cv.Optional(CONF_VARIANT): cv.one_of(*VARIANTS, upper=True),
             cv.Optional(CONF_FRAMEWORK, default={}): ARDUINO_FRAMEWORK_SCHEMA,
-            cv.Optional(CONF_WATCHDOG_TIMEOUT, default="8388ms"): cv.All(
-                cv.positive_time_period_milliseconds,
-                cv.Range(max=cv.TimePeriod(milliseconds=8388)),
+            cv.Optional(CONF_WATCHDOG_TIMEOUT, default="8388ms"): cv.time_period_range(
+                cv.positive_time_period_milliseconds, max="8388ms"
             ),
             cv.Optional(CONF_ENABLE_FULL_PRINTF, default=False): cv.boolean,
         }
@@ -314,12 +329,14 @@ CONFIG_SCHEMA = cv.All(
     _detect_variant,
     cv.require_platformio_toolchain("RP2"),
     set_core_data,
+    network.require_ipv4(PLATFORM_RP2),
 )
 
 
 @coroutine_with_priority(CoroPriority.PLATFORM)
 async def to_code(config: ConfigType) -> None:
     cg.add(rp2_ns.setup_preferences())
+    cg.add_define("USE_PREFERENCE_SLOT_SEARCH")
 
     # Allow LDF to properly discover dependency including those in preprocessor
     # conditionals
@@ -335,6 +352,7 @@ async def to_code(config: ConfigType) -> None:
     cg.add_define("USE_NATIVE_64BIT_TIME")
     cg.set_cpp_standard("gnu++20")
     cg.add_define("ESPHOME_BOARD", config[CONF_BOARD])
+    cg.add_define("ESPHOME_MANUFACTURER", "Raspberry Pi")
     variant = config[CONF_VARIANT]
     cg.add_build_flag(f"-DUSE_RP2040_VARIANT_{variant}")
     cg.add_define("ESPHOME_VARIANT", VARIANT_FRIENDLY[variant])
@@ -369,6 +387,10 @@ async def to_code(config: ConfigType) -> None:
         for symbol in ("vprintf", "printf", "fprintf"):
             cg.add_build_flag(f"-Wl,--wrap={symbol}")
 
+    # strftime() and mktime() reload TZ, and newlib's parser links the scanf engine.
+    # ESPHome never sets TZ, so the reload is skipped. See tzset_stubs.cpp.
+    cg.add_build_flag("-Wl,--wrap=_tzset_unlocked")
+
     cg.add_platformio_option("board_build.core", "earlephilhower")
     # In testing mode, use all flash for sketch to allow linking grouped component tests.
     # Real RP2040 hardware uses 1MB filesystem + 1MB sketch, but CI tests may combine
@@ -377,7 +399,7 @@ async def to_code(config: ConfigType) -> None:
         "board_build.filesystem_size", "0m" if CORE.testing_mode else "1m"
     )
 
-    ver: cv.Version = CORE.data[KEY_CORE][KEY_FRAMEWORK_VERSION]
+    ver = CORE.framework_version
     cg.add_define(
         "USE_ARDUINO_VERSION_CODE",
         cg.RawExpression(f"VERSION_CODE({ver.major}, {ver.minor}, {ver.patch})"),
@@ -388,6 +410,8 @@ async def to_code(config: ConfigType) -> None:
         "USE_RP2040_WATCHDOG_TIMEOUT", config[CONF_WATCHDOG_TIMEOUT]
     )  # back-compat alias
     cg.add_define("USE_RP2_CRASH_HANDLER")
+    cg.add_define("USE_CRASH_HANDLER")
+    cg.add_define("USE_CRASH_REPORT")
     cg.add_define("USE_RP2040_CRASH_HANDLER")  # back-compat alias
 
     _configure_lwip()
@@ -459,6 +483,11 @@ def build_lwip_defines(
         "MEMP_NUM_TCP_PCB_LISTEN": str(listening_tcp),
         "MEMP_NUM_UDP_PCB": str(udp_sockets),
     }
+
+
+def add_lwip_option(name: str, value: int) -> None:
+    """Override one more lwIP option in the generated lwipopts.h. Call from to_code."""
+    CORE.data[KEY_RP2].setdefault(KEY_LWIP_EXTRA_OPTS, {})[name] = str(value)
 
 
 def _configure_lwip() -> None:
@@ -583,7 +612,9 @@ def _generate_lwipopts_h() -> None:
     # something else in lwIP's config.
     jinja_env = Environment(keep_trailing_newline=True, undefined=StrictUndefined)
     template = jinja_env.from_string(template_text)
-    content = template.render(**lwip_defines)
+    content = template.render(
+        **lwip_defines, extra_options=CORE.data[KEY_RP2].get(KEY_LWIP_EXTRA_OPTS, {})
+    )
 
     lwip_dir = CORE.relative_build_path("lwip_override")
     lwip_dir.mkdir(parents=True, exist_ok=True)
@@ -649,48 +680,3 @@ def copy_files() -> None:
         path = CORE.relative_src_path("esphome.h")
         content = read_file(path).rstrip("\n")
         write_file_if_changed(path, content + '\n#include "pio_includes.h"\n')
-
-
-# RP2040 crash handler stacktrace decoding
-# Matches output from esphome/components/rp2/crash_handler.cpp
-_CRASH_RE = re.compile(r"CRASH DETECTED ON PREVIOUS BOOT")
-_CRASH_ADDR_RE = re.compile(
-    r"(?:PC|LR|BT\d):\s+(0x[0-9a-fA-F]{8})\s+\((?:fault location|return address|stack backtrace)\)"
-)
-
-
-def _addr2line(tool: str, elf: Path, addr: str) -> str:
-    try:
-        result = subprocess.run(
-            [tool, "-pfiaC", "-e", str(elf), addr],
-            capture_output=True,
-            text=True,
-            check=True,
-        )
-        return result.stdout.strip()
-    except (OSError, subprocess.CalledProcessError):
-        return f"{addr} (decode failed)"
-
-
-def process_stacktrace(config: ConfigType, line: str, backtrace_state: bool) -> bool:
-    """Decode RP2040 crash handler output using addr2line."""
-    if _CRASH_RE.search(line):
-        _LOGGER.error("RP2040 crash detected - decoding addresses")
-        return True
-
-    if backtrace_state:
-        if match := _CRASH_ADDR_RE.search(line):
-            from esphome.platformio.toolchain import get_idedata
-
-            idedata = get_idedata(config)
-            if idedata.addr2line_path:
-                elf = idedata.firmware_elf_path
-                if elf.exists():
-                    decoded = _addr2line(idedata.addr2line_path, elf, match.group(1))
-                    _LOGGER.error("  %s => %s", match.group(1), decoded)
-
-        # Stop backtrace state after addr2line hint (last line of crash dump)
-        if "addr2line" in line:
-            return False
-
-    return backtrace_state

@@ -2,7 +2,7 @@ import esphome.codegen as cg
 from esphome.components import text_sensor
 from esphome.components.modbus.helpers import MODBUS_REGISTER_TYPE
 import esphome.config_validation as cv
-from esphome.const import CONF_ADDRESS, CONF_ID
+from esphome.const import CONF_ADDRESS
 
 from .. import (
     RANGE_REUSE,
@@ -33,12 +33,7 @@ ModbusTextSensor = modbus_controller_ns.class_(
 
 RawEncoding_ns = modbus_controller_ns.namespace("RawEncoding")
 RawEncoding = RawEncoding_ns.enum("RawEncoding")
-RAW_ENCODING = {
-    "NONE": RawEncoding.NONE,
-    "HEXBYTES": RawEncoding.HEXBYTES,
-    "COMMA": RawEncoding.COMMA,
-    "ANSI": RawEncoding.ANSI,
-}
+RAW_ENCODING = RawEncoding.options("NONE", "HEXBYTES", "COMMA", "ANSI")
 
 CONFIG_SCHEMA = cv.All(
     text_sensor.text_sensor_schema()
@@ -61,8 +56,8 @@ FINAL_VALIDATE_SCHEMA = validate_custom_pdu_item
 
 async def to_code(config):
     byte_offset = modbus_calc_properties(config)
-    var = cg.new_Pvariable(
-        config[CONF_ID],
+    var = await cg.new_component(
+        config,
         config[CONF_REGISTER_TYPE],
         config[CONF_ADDRESS],
         byte_offset,
@@ -70,8 +65,6 @@ async def to_code(config):
         config[CONF_RAW_ENCODE],
         RANGE_REUSE[config[CONF_REUSE_PREVIOUS_RANGE]],
     )
-
-    await cg.register_component(var, config)
     await text_sensor.register_text_sensor(var, config)
 
     paren = await cg.get_variable(config[CONF_MODBUS_CONTROLLER_ID])

@@ -1,16 +1,19 @@
+from collections.abc import Callable
 import importlib
+import io
 import json
 import logging
 from pathlib import Path
+import re
 import string
 from unittest.mock import patch
 
-from hypothesis import example, given, settings
+from hypothesis import example, given
 from hypothesis.strategies import builds, integers, ip_addresses, one_of, text
 import pytest
 import voluptuous as vol
 
-from esphome import config_validation as cv
+from esphome import config_validation as cv, cpp_generator
 from esphome.components.esp32 import (
     VARIANT_ESP32,
     VARIANT_ESP32C2,
@@ -20,6 +23,7 @@ from esphome.components.esp32 import (
     VARIANT_ESP32S2,
     VARIANT_ESP32S3,
 )
+from esphome.components.substitutions import do_substitution_pass
 from esphome.config_validation import Invalid
 from esphome.const import (
     CONF_DAY,
@@ -48,6 +52,9 @@ from esphome.const import (
     SCHEDULER_DONT_RUN,
     TYPE_GIT,
     TYPE_LOCAL,
+    UNIT_CELSIUS,
+    UNIT_FAHRENHEIT,
+    UNIT_KELVIN,
     Framework,
     Toolchain,
 )
@@ -65,7 +72,17 @@ from esphome.core import (
 )
 from esphome.schema_extractors import SCHEMA_EXTRACT
 from esphome.util import Registry
-from esphome.yaml_util import ESPHomeDataBase, SensitiveStr, make_data_base
+from esphome.yaml_util import (
+    ESPHomeDataBase,
+    Sensitive,
+    SensitiveHexInt,
+    SensitiveInt,
+    SensitiveStr,
+    dump,
+    load_yaml,
+    make_data_base,
+    parse_yaml,
+)
 
 
 def test_check_not_templatable__invalid():
@@ -123,7 +140,10 @@ def test_validate_id_name__valid(value):
     assert actual == value
 
 
-@pytest.mark.parametrize("value", ("id of mine", "id-4", "{name_id}", "id::name"))
+@pytest.mark.parametrize(
+    "value",
+    ("id of mine", "id-4", "{name_id}", "id::name", "looping_components_storage"),
+)
 def test_validate_id_name__invalid(value):
     with pytest.raises(Invalid):
         cv.validate_id_name(value)
@@ -193,12 +213,24 @@ def test_sensitive__wraps_string_result_in_sensitive_str() -> None:
     assert result == "hunter2"
 
 
-def test_sensitive__does_not_double_tag_already_sensitive() -> None:
-    # If the inner validator already returns a SensitiveStr (e.g., nested
-    # cv.sensitive wrappers), re-tagging is a no-op rather than a new
-    # SensitiveStr around the same value.
-    pre_tagged = SensitiveStr("hunter2")
+def test_sensitive__marks_a_lambda_without_changing_its_value() -> None:
+    """A lambda credential is marked so store_yaml can find it; dumps still see a lambda."""
+    result = cv.sensitive(cv.templatable(cv.string))(Lambda("return id(pw).state;"))
 
+    assert isinstance(result, Lambda)
+    assert isinstance(result, Sensitive)
+    assert (
+        dump({"password": result}) == "password: !lambda |-\n  return id(pw).state;\n"
+    )
+
+
+@pytest.mark.parametrize(
+    "pre_tagged", [SensitiveStr("hunter2"), SensitiveInt(5), SensitiveHexInt(0x12)]
+)
+def test_sensitive__does_not_double_tag_already_sensitive(pre_tagged: object) -> None:
+    # If the inner validator already returns a tagged value (e.g., nested
+    # cv.sensitive wrappers), re-tagging is a no-op rather than a new
+    # wrapper around the same value.
     def inner(_value):
         return pre_tagged
 
@@ -208,16 +240,33 @@ def test_sensitive__does_not_double_tag_already_sensitive() -> None:
     assert result is pre_tagged
 
 
-def test_sensitive__non_string_result_passes_through() -> None:
-    # If an inner validator returns something other than a string (e.g., a
-    # Lambda template), the sensitive wrapper must not coerce it.
-    sentinel = object()
-
+@pytest.mark.parametrize("passthrough", [object(), True, False])
+def test_sensitive__non_string_result_passes_through(passthrough: object) -> None:
+    # If an inner validator returns something other than a string or integer
+    # (e.g., a Lambda template or a bool), the sensitive wrapper must not
+    # coerce it.
     def inner(_value):
-        return sentinel
+        return passthrough
 
     validator = cv.sensitive(inner)
-    assert validator("anything") is sentinel
+    assert validator("anything") is passthrough
+
+
+@pytest.mark.parametrize("inner", [cv.uint32_t, cv.hex_int])
+def test_sensitive__integer_preserves_codegen(inner: Callable[[str], int]) -> None:
+    """Tag credentials without changing their firmware expressions."""
+    original = inner("0x12345678")
+    tagged = cv.sensitive(inner)("0x12345678")
+    assert isinstance(tagged, SensitiveInt)
+    assert tagged == original
+    assert str(cpp_generator.safe_exp(tagged)) == str(cpp_generator.safe_exp(original))
+    assert isinstance(tagged, HexInt) == isinstance(original, HexInt)
+
+
+def test_sensitive__integer_validation_still_rejects_out_of_range() -> None:
+    """Keep the inner validator's range checks."""
+    with pytest.raises(Invalid):
+        cv.sensitive(cv.uint32_t)(1 << 32)
 
 
 def test_sensitive__is_detectable_via_isinstance() -> None:
@@ -275,6 +324,21 @@ def test_bind_key__rejects_non_hex_pair_length() -> None:
     # "format XX" branch rather than the hex-value branch.
     with pytest.raises(Invalid, match="Bind key must be format XX"):
         cv.bind_key("0123456789ABCDEF0123456789ABCDE")
+
+
+@pytest.mark.parametrize(
+    "value",
+    (
+        " A A A A A A A A A A A A A A A A",
+        "0123456789ABCDEF0123456789ABCD-B",
+        "+E123456789ABCDEF0123456789ABCDE",
+    ),
+)
+def test_bind_key__rejects_sign_padded_pairs(value: str) -> None:
+    # int(part, 16) accepts surrounding whitespace and a +/- sign, which would
+    # silently validate a key different from the one the user typed.
+    with pytest.raises(Invalid, match="hex values"):
+        cv.bind_key(value)
 
 
 def test_bind_key__direct_call_with_name_validates_with_that_name() -> None:
@@ -337,9 +401,10 @@ def test_icon__valid(value):
     assert actual == value
 
 
-def test_icon__invalid():
+@pytest.mark.parametrize("value", ["foo", "mdi:home\n"])
+def test_icon__invalid(value: str) -> None:
     with pytest.raises(Invalid, match="Icons must match the format "):
-        cv.icon("foo")
+        cv.icon(value)
 
 
 def test_icon__max_length():
@@ -389,10 +454,6 @@ def test_boolean__invalid(value):
         cv.boolean(value)
 
 
-# deadline disabled: the validator is trivially fast, but Hypothesis's per-example
-# deadline can spuriously trip on slow/loaded CI runners (e.g. one example hitting
-# a GC pause), making this a flaky failure. Matches test_helpers.py.
-@settings(deadline=None)
 @given(value=ip_addresses(v=4).map(str))
 def test_ipv4__valid(value):
     cv.ipv4address(value)
@@ -404,7 +465,6 @@ def test_ipv4__invalid(value):
         cv.ipv4address(value)
 
 
-@settings(deadline=None)
 @given(value=ip_addresses(v=6).map(str))
 def test_ipv6__valid(value):
     cv.ipaddress(value)
@@ -1394,6 +1454,35 @@ def test_entity_metadata_visibility_hints() -> None:
     assert web["web_server"].visibility is advanced
 
 
+def test_with_visibility_remarks_keys() -> None:
+    """``with_visibility`` re-marks the named keys, preserving each field's
+    default and validator, without touching the other keys or the input schema.
+    """
+    base = cv.Schema(
+        {
+            cv.Optional("a", default=7): cv.int_,
+            cv.Optional("b", visibility=cv.Visibility.ADVANCED): cv.string,
+        }
+    )
+    promoted = cv.with_visibility(base, cv.Visibility.UI, "a")
+
+    pm = {str(k): k for k in promoted.schema}
+    assert pm["a"].visibility is cv.Visibility.UI  # re-marked
+    assert pm["a"].default() == 7  # default preserved
+    assert pm["b"].visibility is cv.Visibility.ADVANCED  # sibling untouched
+    assert promoted({}) == {"a": 7}  # validator/default still applied
+
+    # The input schema is left untouched (no shared-marker mutation).
+    assert {str(k): k for k in base.schema}["a"].visibility is None
+
+
+def test_with_visibility_unknown_key_raises() -> None:
+    """A key not present in the schema is a typo — fail at build time."""
+    base = cv.Schema({cv.Optional("a"): cv.int_})
+    with pytest.raises(ValueError, match="not in schema"):
+        cv.with_visibility(base, cv.Visibility.UI, "nope")
+
+
 def _wrap_str(value: str) -> ESPHomeDataBase:
     """Wrap a raw string as an ESPHomeDataBase, mimicking a YAML-loaded value."""
     return make_data_base(value)
@@ -1523,6 +1612,18 @@ def test_validate_id_name_reserved() -> None:
         cv.validate_id_name("alarm")
 
 
+@pytest.mark.parametrize("name", ["App", "app_lists", "AppList"])
+def test_validate_id_name_reserved_core_names(name: str) -> None:
+    with pytest.raises(Invalid, match="reserved internally"):
+        cv.validate_id_name(name)
+
+
+@pytest.mark.parametrize("name", ["icmp_input", "ip4_input", "ip_input", "udp_input"])
+def test_validate_id_name_reserved_lwip_names(name: str) -> None:
+    with pytest.raises(Invalid, match="reserved internally"):
+        cv.validate_id_name(name)
+
+
 def test_validate_id_name_integration_conflict() -> None:
     CORE.loaded_integrations = {"mqtt"}
     with pytest.raises(
@@ -1610,6 +1711,12 @@ def test_int_float_whole() -> None:
 def test_int_float_fractional() -> None:
     with pytest.raises(Invalid, match="only accepts integers with no fractional part"):
         cv.int_(5.5)
+
+
+@pytest.mark.parametrize("value", (float("nan"), float("inf"), float("-inf")))
+def test_int_non_finite(value: float) -> None:
+    with pytest.raises(Invalid, match="not a finite number"):
+        cv.int_(value)
 
 
 def test_int_hex_string() -> None:
@@ -1748,6 +1855,24 @@ def test_only_with_framework_suggestion_without_docs_path() -> None:
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.parametrize(
+    ("start", "expected"),
+    [(1, ("zone_1", "zone_2", "zone_3")), (0, ("zone_0", "zone_1", "zone_2"))],
+)
+def test_numbered_keys(start: int, expected: tuple[str, ...]) -> None:
+    assert cv.numbered_keys("zone_{}", 3, start=start) == expected
+
+
+def test_indexed_keys() -> None:
+    """Every numbered key is optional and validated by the shared schema."""
+    schema = cv.Schema(cv.indexed_keys(cv.numbered_keys("g{}", 2, start=0), cv.int_))
+    assert schema({"g1": "5"}) == {"g1": 5}
+    with pytest.raises(Invalid, match="extra keys not allowed"):
+        schema({"g2": 1})
+    with pytest.raises(Invalid, match="Expected integer"):
+        schema({"g0": "x"})
+
+
 def test_has_at_least_one_key_not_dict() -> None:
     with pytest.raises(Invalid, match="expected dictionary"):
         cv.has_at_least_one_key("a", "b")([])
@@ -1818,6 +1943,82 @@ def test_has_none_or_all_keys_none() -> None:
     assert cv.has_none_or_all_keys("a", "b")(obj) is obj
 
 
+def test_only_when_not_dict() -> None:
+    with pytest.raises(Invalid, match="expected dictionary"):
+        cv.only_when("path", "transport", "ws")(5)
+
+
+@pytest.mark.parametrize(
+    "obj",
+    [
+        {"transport": "ws", "path": "/mqtt"},
+        {"transport": "wss", "path": "/mqtt"},
+        {"transport": "tcp"},
+        {},
+    ],
+)
+def test_only_when_ok(obj: dict) -> None:
+    assert cv.only_when("path", "transport", ("ws", "wss"))(obj) is obj
+
+
+def test_only_when_rejects_each_key() -> None:
+    with pytest.raises(vol.MultipleInvalid) as exc:
+        cv.only_when(("a", "b"), "mode", "range")({"mode": "normal", "a": 1, "b": 2})
+    assert [str(e) for e in exc.value.errors] == [
+        "'a' is only valid when 'mode' is 'range' @ data['a']",
+        "'b' is only valid when 'mode' is 'range' @ data['b']",
+    ]
+
+
+def test_only_when_missing_selector() -> None:
+    with pytest.raises(
+        Invalid, match="'path' is only valid when 'transport' is 'ws' or 'wss'"
+    ):
+        cv.only_when("path", "transport", ("ws", "wss"))({"path": "/mqtt"})
+
+
+@pytest.mark.parametrize(
+    ("value", "actual", "shown"), [(True, False, "true"), (1, True, "1")]
+)
+def test_only_when_bool_selector(value: object, actual: object, shown: str) -> None:
+    validator = cv.only_when("a", "mode", value)
+    assert validator({"mode": value, "a": 1})
+    with pytest.raises(Invalid, match=f"when 'mode' is {shown}"):
+        validator({"mode": actual, "a": 1})
+
+
+def test_only_when_negate() -> None:
+    validator = cv.only_when("dc_pin", "bus_mode", "quad", negate=True)
+    assert validator({"bus_mode": "single", "dc_pin": 4})
+    with pytest.raises(Invalid, match="when 'bus_mode' is not 'quad'"):
+        validator({"bus_mode": "quad", "dc_pin": 4})
+
+
+@pytest.mark.parametrize("obj", [{"a": 1, "b": 2, "c": 3}, {"b": 2}, {}])
+def test_key_requires_ok(obj: dict) -> None:
+    assert cv.key_requires("a", "b", "c")(obj) is obj
+
+
+def test_key_requires_names_missing_keys() -> None:
+    validator = cv.key_requires("a", "b", "c", "d")
+    with pytest.raises(Invalid, match="^'a' requires 'c' and 'd'"):
+        validator({"a": 1, "b": 2})
+
+
+def test_hint_is_added_to_error() -> None:
+    with pytest.raises(Invalid, match="^'a' requires 'b'. Set b first"):
+        cv.key_requires("a", "b", hint="Set b first")({"a": 1})
+    with pytest.raises(Invalid, match="^'a' is only valid when 'm' is 1. Use m 1"):
+        cv.only_when("a", "m", 1, hint="Use m 1")({"a": 1, "m": 2})
+
+
+def test_key_requires_any_of() -> None:
+    validator = cv.key_requires("a", "b", "c", any_of=True)
+    assert validator({"a": 1, "c": 3})
+    with pytest.raises(Invalid, match="'a' requires 'b' or 'c'"):
+        validator({"a": 1})
+
+
 # ---------------------------------------------------------------------------
 # time_period_str_colon / time_period_str_unit
 # ---------------------------------------------------------------------------
@@ -1851,6 +2052,17 @@ def test_time_period_str_colon_hh_mm_ss() -> None:
 def test_time_period_str_colon_too_many_parts() -> None:
     with pytest.raises(Invalid):
         cv.time_period_str_colon("1:2:3:4")
+
+
+@pytest.mark.parametrize(
+    "value", ("25:99", "0:99", "1:30:99", "0:-5", "1:-30", "1:-30:00", "1:30:-1")
+)
+def test_time_period_str_colon_out_of_range_minute_second(value: str) -> None:
+    # a minute/second value of 99 silently carried into the next unit
+    # ("0:99" was 1h39) and a negative one was borrowed from it ("1:-30" was
+    # 30min), while the sibling date_time range-checks every field
+    with pytest.raises(Invalid, match="between 0 and 59"):
+        cv.time_period_str_colon(value)
 
 
 def test_time_period_str_unit_int() -> None:
@@ -1887,6 +2099,57 @@ def test_time_period_in_milliseconds_too_precise() -> None:
         cv.time_period_in_milliseconds_(TimePeriod(microseconds=5))
 
 
+@pytest.mark.parametrize(
+    "value", ["1500000ns", "500000ns", "1500us", "1ns", "0.5ms", "1000001ns"]
+)
+def test_time_period_in_milliseconds__rejects_values_finer_than_ms(
+    value: str,
+) -> None:
+    """A value that is not a whole number of milliseconds is rejected in any
+    unit, not truncated to the milliseconds field."""
+    with pytest.raises(Invalid, match="Maximum precision is milliseconds"):
+        cv.positive_time_period_milliseconds(value)
+
+
+@pytest.mark.parametrize(
+    ("value", "milliseconds"),
+    [
+        ("2000000000ns", 2000),
+        ("100000000ns", 100),
+        ("1000000ns", 1),
+        ("2000us", 2),
+        ("0ns", 0),
+        ("1.5s", 1500),
+        ("250ms", 250),
+    ],
+)
+def test_time_period_in_milliseconds__converts_whole_ms_in_any_unit(
+    value: str, milliseconds: int
+) -> None:
+    result = cv.positive_time_period_milliseconds(value)
+    assert type(result) is cv.TimePeriodMilliseconds
+    assert result.total_milliseconds == milliseconds
+    assert str(cpp_generator.safe_exp(result)) == str(milliseconds)
+
+
+def test_time_period_in_milliseconds__keeps_the_given_unit() -> None:
+    """A value without a part below 1ms keeps its unit (shown as written)."""
+    assert str(cv.positive_time_period_milliseconds("2s")) == "2s"
+    assert str(cv.positive_time_period_milliseconds("1min")) == "1min"
+
+
+def test_update_interval__converts_nanoseconds(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """update_interval in ns is the same interval, not 0ms coerced to 1ms."""
+    with caplog.at_level("WARNING"):
+        assert cv.update_interval("2000000000ns").total_milliseconds == 2000
+        assert cv.poll_update_interval("100000000ns").total_milliseconds == 100
+    assert "update_interval of 0ms" not in caplog.text
+    with pytest.raises(Invalid, match="Maximum precision is milliseconds"):
+        cv.update_interval("1500000ns")
+
+
 def test_time_period_in_microseconds_too_precise() -> None:
     with pytest.raises(Invalid, match="Maximum precision is microseconds"):
         cv.time_period_in_microseconds_(TimePeriod(nanoseconds=5))
@@ -1902,6 +2165,120 @@ def test_time_period_in_nanoseconds_ok() -> None:
     assert cv.time_period_in_nanoseconds_(
         TimePeriod(nanoseconds=5)
     ) == TimePeriodNanoseconds(nanoseconds=5)
+
+
+@pytest.mark.parametrize(
+    ("validator", "value", "expected_type"),
+    [
+        (cv.positive_time_period_milliseconds, "1s", cv.TimePeriodMilliseconds),
+        (cv.positive_time_period_microseconds, "1s", TimePeriodMicroseconds),
+        (cv.positive_time_period_seconds, "1s", TimePeriodSeconds),
+        (cv.positive_time_period_minutes, "1min", TimePeriodMinutes),
+    ],
+)
+def test_time_period_range_keeps_validator_type(
+    validator: Callable, value: str, expected_type: type
+) -> None:
+    result = cv.time_period_range(validator, min="1ms", max="1h")(value)
+    assert type(result) is expected_type
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "value", "message"),
+    [
+        ({"min": "10ms"}, "5ms", "value must be at least 10ms"),
+        ({"max": "512ms"}, "513ms", "value must be at most 512ms"),
+        ({"max": TimePeriod(hours=1)}, "61min", "value must be at most 1h"),
+    ],
+)
+def test_time_period_range_rejects(
+    kwargs: dict[str, object], value: str, message: str
+) -> None:
+    with pytest.raises(Invalid, match=message):
+        cv.time_period_range(cv.positive_time_period_milliseconds, **kwargs)(value)
+
+
+@pytest.mark.parametrize("value", ["1ms", "512ms", "0.25s"])
+def test_time_period_range_accepts_bounds(value: str) -> None:
+    validator = cv.time_period_range(
+        cv.positive_time_period_milliseconds, min="1ms", max="512ms"
+    )
+    assert validator(value) == cv.positive_time_period_milliseconds(value)
+
+
+def test_time_period_range_runs_validator_first() -> None:
+    validator = cv.time_period_range(cv.positive_time_period_milliseconds, max="1s")
+    with pytest.raises(Invalid, match="Maximum precision is milliseconds"):
+        validator("5us")
+
+
+def test_time_period_range_bad_bound_string() -> None:
+    with pytest.raises(Invalid):
+        cv.time_period_range(cv.positive_time_period_milliseconds, max="512")
+
+
+@pytest.mark.parametrize(
+    ("helper", "value", "expected"),
+    [
+        (cv.uint16_milliseconds, "0ms", cv.TimePeriodMilliseconds(milliseconds=0)),
+        (
+            cv.uint16_milliseconds,
+            "65535ms",
+            cv.TimePeriodMilliseconds(milliseconds=65535),
+        ),
+        (cv.uint16_milliseconds, "1min", cv.TimePeriodMilliseconds(milliseconds=60000)),
+        (cv.uint16_seconds, "65535s", TimePeriodSeconds(seconds=65535)),
+        (cv.uint16_seconds, "5min", TimePeriodSeconds(seconds=300)),
+        (cv.uint32_microseconds, "0us", TimePeriodMicroseconds(microseconds=0)),
+        (
+            cv.uint32_microseconds,
+            "4294967295us",
+            TimePeriodMicroseconds(microseconds=4294967295),
+        ),
+        (cv.uint32_microseconds, "10ms", TimePeriodMicroseconds(microseconds=10000)),
+    ],
+)
+def test_uint_time_period_accepts(
+    helper: Callable, value: str, expected: TimePeriod
+) -> None:
+    result = helper()(value)
+    assert result == expected
+    assert type(result) is type(expected)
+
+
+@pytest.mark.parametrize(
+    ("validator", "value", "message"),
+    [
+        (cv.uint16_milliseconds(), "65536ms", "value must be at most 65535ms"),
+        (cv.uint16_milliseconds(), "66s", "value must be at most 65535ms"),
+        (cv.uint16_milliseconds(min="1ms"), "0ms", "value must be at least 1ms"),
+        (
+            cv.uint16_milliseconds(min=TimePeriod(milliseconds=100)),
+            "99ms",
+            "value must be at least 100ms",
+        ),
+        (cv.uint16_milliseconds(), "5us", "Maximum precision is milliseconds"),
+        (cv.uint16_milliseconds(), "-1ms", "value must be at least 0s"),
+        (cv.uint16_seconds(), "65536s", "value must be at most 65535s"),
+        (cv.uint16_seconds(min="1s"), "0s", "value must be at least 1s"),
+        (cv.uint16_seconds(), "500ms", "Maximum precision is seconds"),
+        (
+            cv.uint32_microseconds(),
+            "4294967296us",
+            "value must be at most 4294967295us",
+        ),
+        (
+            cv.uint32_microseconds(min="20000us"),
+            "19999us",
+            "value must be at least 20000us",
+        ),
+    ],
+)
+def test_uint_time_period_rejects(
+    validator: Callable, value: str, message: str
+) -> None:
+    with pytest.raises(Invalid, match=message):
+        validator(value)
 
 
 @pytest.mark.parametrize(
@@ -1960,6 +2337,27 @@ def test_date_time_dict_input() -> None:
     validator = cv.date_time(date=True, time=False)
     result = validator({CONF_YEAR: 2024, CONF_MONTH: 5, CONF_DAY: 1})
     assert result[CONF_YEAR] == 2024
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        {CONF_YEAR: 2025, CONF_MONTH: 2, CONF_DAY: 29},
+        {CONF_YEAR: 2024, CONF_MONTH: 4, CONF_DAY: 31},
+        "2025-02-29",
+    ],
+)
+def test_date_time_invalid_calendar_date(value: dict[str, int] | str) -> None:
+    validator = cv.date_time(date=True, time=False)
+    # The string form reports strptime's message, which differs between
+    # Python versions, so only the common prefix is checked here.
+    with pytest.raises(Invalid, match="Invalid date: "):
+        validator(value)
+
+
+def test_date_time_dict_leap_day() -> None:
+    validator = cv.date_time(date=True, time=False)
+    assert validator({CONF_YEAR: 2024, CONF_MONTH: 2, CONF_DAY: 29})[CONF_DAY] == 29
 
 
 def test_date_time_date_only_string() -> None:
@@ -2021,9 +2419,30 @@ def test_mac_address_non_hex() -> None:
         cv.mac_address("GG:BB:CC:DD:EE:FF")
 
 
+@pytest.mark.parametrize(
+    "value",
+    (
+        " A:BB:CC:DD:EE:FF",
+        "A :BB:CC:DD:EE:FF",
+        "+A:BB:CC:DD:EE:FF",
+        "-B:BB:CC:DD:EE:FF",
+    ),
+)
+def test_mac_address_rejects_sign_padded_parts(value: str) -> None:
+    with pytest.raises(Invalid, match="hexadecimal values"):
+        cv.mac_address(value)
+
+
 def test_uuid_valid() -> None:
     result = cv.uuid("12345678-1234-5678-1234-567812345678")
     assert str(result) == "12345678-1234-5678-1234-567812345678"
+
+
+@pytest.mark.parametrize("value", (12345, 12.5, None))
+def test_uuid_rejects_non_string(value: object) -> None:
+    # a raw AttributeError escaped from uuid.UUID's hex.replace before
+    with pytest.raises(Invalid, match="Must be string"):
+        cv.uuid(value)
 
 
 # ---------------------------------------------------------------------------
@@ -2041,6 +2460,18 @@ def test_float_with_unit_optional_unit_with_suffix() -> None:
 
 def test_float_with_unit_with_suffix() -> None:
     assert cv.frequency("10kHz") == 10000.0
+
+
+def test_float_with_unit_matches_the_literal() -> None:
+    """The scaled decimal is parsed once, so it equals the same value written as a literal."""
+    assert cv.current("91uA") == 91e-6
+    assert cv.current("0.091mA") == 91e-6
+    assert cv.frequency("5.8GHz") == 5.8e9
+
+
+def test_float_with_unit_empty_mantissa() -> None:
+    with pytest.raises(cv.Invalid):
+        cv.current("uA")
 
 
 def test_float_with_unit_no_match() -> None:
@@ -2087,6 +2518,65 @@ def test_temperature_delta_invalid() -> None:
         cv.temperature_delta("5x")
 
 
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("100°F", (100.0, UNIT_FAHRENHEIT)),
+        ("100 °F", (100.0, UNIT_FAHRENHEIT)),
+        ("100F", (100.0, UNIT_FAHRENHEIT)),
+        ("25°C", (25.0, UNIT_CELSIUS)),
+        ("25C", (25.0, UNIT_CELSIUS)),
+        ("300K", (300.0, UNIT_KELVIN)),
+        ("300°K", (300.0, UNIT_KELVIN)),
+        ("25", (25.0, None)),
+        ("25°", (25.0, None)),
+        (25, (25.0, None)),
+    ],
+)
+def test_temperature_with_unit(
+    value: str | int, expected: tuple[float, str | None]
+) -> None:
+    assert cv.temperature_with_unit(value) == expected
+
+
+@pytest.mark.parametrize("value", ["5x", "abc°F", None])
+def test_temperature_with_unit__invalid(value: str | None) -> None:
+    with pytest.raises(Invalid):
+        cv.temperature_with_unit(value)
+
+
+def test_temperature_unit() -> None:
+    assert cv.temperature_unit("°F") == UNIT_FAHRENHEIT
+    with pytest.raises(Invalid):
+        cv.temperature_unit("F")
+
+
+@pytest.mark.parametrize(
+    ("value", "unit", "to_unit", "delta", "expected"),
+    [
+        (60.0, None, UNIT_FAHRENHEIT, False, 60.0),
+        (30.0, UNIT_CELSIUS, UNIT_FAHRENHEIT, False, 86.0),
+        (212.0, UNIT_FAHRENHEIT, UNIT_CELSIUS, False, 100.0),
+        (300.0, UNIT_KELVIN, UNIT_FAHRENHEIT, False, 80.33),
+        (86.0, UNIT_FAHRENHEIT, UNIT_KELVIN, False, 303.15),
+        (0.5, UNIT_CELSIUS, UNIT_FAHRENHEIT, True, 0.9),
+        (9.0, UNIT_FAHRENHEIT, UNIT_CELSIUS, True, 5.0),
+        (1.0, UNIT_KELVIN, UNIT_CELSIUS, True, 1.0),
+    ],
+)
+def test_convert_temperature(
+    value: float, unit: str | None, to_unit: str, delta: bool, expected: float
+) -> None:
+    assert cv.convert_temperature(value, unit, to_unit, delta=delta) == pytest.approx(
+        expected
+    )
+
+
+def test_convert_temperature_rejects_unknown_unit() -> None:
+    with pytest.raises(KeyError):
+        cv.convert_temperature(1.0, "R", UNIT_CELSIUS)
+
+
 def test_color_temperature_mireds() -> None:
     assert cv.color_temperature("153 mireds") == pytest.approx(153.0)
 
@@ -2098,6 +2588,12 @@ def test_color_temperature_kelvin() -> None:
 def test_color_temperature_negative() -> None:
     with pytest.raises(Invalid, match="cannot be negative"):
         cv.color_temperature("-1 mireds")
+
+
+@pytest.mark.parametrize("value", ["0 K", "0K", "0.0 Kelvin"])
+def test_color_temperature_zero_kelvin(value: str) -> None:
+    with pytest.raises(Invalid, match="cannot be 0 K"):
+        cv.color_temperature(value)
 
 
 # ---------------------------------------------------------------------------
@@ -2123,6 +2619,15 @@ def test_validate_bytes_invalid_suffix() -> None:
         cv.validate_bytes("5xx")
 
 
+@pytest.mark.parametrize("value", ["64KB", "64K"])
+def test_validate_bytes_uppercase_kilo_points_at_kB(value: str) -> None:
+    # an uppercase K is deliberately not accepted (storage sizes conventionally
+    # use it for 1024 bytes), but the error should point at the spelling that
+    # works instead of a generic suffix error
+    with pytest.raises(Invalid, match="use kB"):
+        cv.validate_bytes(value)
+
+
 def test_validate_bytes_negative_exponent() -> None:
     with pytest.raises(Invalid, match="positive exponents"):
         cv.validate_bytes("5m")
@@ -2133,13 +2638,26 @@ def test_validate_bytes_negative_exponent() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_hostname_valid() -> None:
-    assert cv.hostname("my-host01") == "my-host01"
+@pytest.mark.parametrize("value", ["my-host01", "My-Device-01"])
+def test_hostname_valid(value: str) -> None:
+    assert cv.hostname(value) == value
 
 
-def test_hostname_invalid() -> None:
+@pytest.mark.parametrize(
+    "value",
+    [
+        "invalid_host!",
+        "",
+        "a" * 64,
+        "my_device",
+        "my.device",
+        "my device",
+        "my-device\n",
+    ],
+)
+def test_hostname_invalid(value: str) -> None:
     with pytest.raises(Invalid, match="Invalid hostname"):
-        cv.hostname("invalid_host!")
+        cv.hostname(value)
 
 
 def test_domain_valid_name() -> None:
@@ -2190,6 +2708,13 @@ def test_ssid_empty() -> None:
 def test_ssid_too_long() -> None:
     with pytest.raises(Invalid, match="longer than 32"):
         cv.ssid("x" * 33)
+
+
+def test_ssid_multibyte_measured_in_bytes() -> None:
+    # 802.11 limits the SSID to 32 octets, not 32 characters
+    assert cv.ssid("é" * 16) == "é" * 16  # exactly 32 bytes
+    with pytest.raises(Invalid, match="longer than 32 bytes \\(got 34 bytes"):
+        cv.ssid("é" * 17)
 
 
 # ---------------------------------------------------------------------------
@@ -2334,6 +2859,16 @@ def test_mqtt_qos_out_of_range() -> None:
         cv.mqtt_qos(5)
 
 
+@pytest.mark.parametrize(
+    "value", (2.9, 1.2, True, False, float("nan"), float("inf"), float("-inf"))
+)
+def test_mqtt_qos_rejects_fractions_and_booleans(value: float | bool) -> None:
+    # a float silently truncated to the QoS below it, and bool is an int
+    # subclass so `qos: yes` silently selected 1
+    with pytest.raises(Invalid, match="must be integer"):
+        cv.mqtt_qos(value)
+
+
 # ---------------------------------------------------------------------------
 # requires_component / conflicts_with_component
 # ---------------------------------------------------------------------------
@@ -2366,12 +2901,26 @@ def test_conflicts_with_component_not_loaded() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_percentage_int_with_percent() -> None:
-    assert cv.percentage_int("50%") == 50
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        (85, 85),
+        (0, 0),
+        (85.0, 85),
+        ("85", 85),
+        ("85%", 85),
+        ("85 %", 85),
+        ("0%", 0),
+    ],
+)
+def test_percentage_int_valid(value: float | str, expected: int) -> None:
+    assert cv.percentage_int(value) == expected
 
 
-def test_percentage_int_plain() -> None:
-    assert cv.percentage_int(50) == 50
+@pytest.mark.parametrize("value", ["abc", "85.5", "85.5%", "%", "", 85.5])
+def test_percentage_int_invalid(value: float | str) -> None:
+    with pytest.raises(Invalid):
+        cv.percentage_int(value)
 
 
 def test_invalid_always_raises() -> None:
@@ -2454,6 +3003,35 @@ def test_one_of_string_underscore_default_unchanged() -> None:
         cv.one_of("a-b", string=True)("a_b")
 
 
+@pytest.mark.parametrize("value", (True, False))
+def test_one_of_rejects_boolean_matching_int_option(value: object) -> None:
+    # bool is an int subclass (True == 1): the raw boolean used to pass the
+    # membership check and flow into the config unconverted
+    with pytest.raises(Invalid, match="Unknown value"):
+        cv.one_of(1, 2, 4, 8)(value)
+
+
+@pytest.mark.parametrize("value", (True, False))
+def test_one_of_rejects_boolean_matching_float_option(value: object) -> None:
+    # float_ would coerce True to 1.0 before the membership check, so the
+    # boolean guard has to run before the coercions
+    with pytest.raises(Invalid, match="Unknown value"):
+        cv.one_of(0.0, 1.0, 2.0, float=True)(value)
+
+
+@pytest.mark.parametrize("value", (True, False))
+def test_one_of_rejects_boolean_matching_string_option(value: object) -> None:
+    # string validators keep cv.string's quoting diagnostic, which is more
+    # helpful for a user who typed an unquoted on/off
+    with pytest.raises(Invalid, match="wrap the value in quotes"):
+        cv.one_of("on", "off", string=True)(value)
+
+
+def test_one_of_accepts_boolean_options() -> None:
+    assert cv.one_of(True, False)(True) is True
+    assert cv.one_of(True, False)(False) is False
+
+
 def test_one_of_string_and_hyphen() -> None:
     assert cv.one_of("a_b", string=True, hyphen="_")("a-b") == "a_b"
     assert cv.one_of("a_b", string=True, hyphen="_")("a_b") == "a_b"
@@ -2533,6 +3111,45 @@ def test_enum_valid_with_hyphen() -> None:
     result = cv.enum(mapping, string=True, hyphen="_")("a-b")
     assert result == "a_b"
     assert result.enum_value == 1
+
+
+@pytest.mark.parametrize(
+    ("unit", "value", "expected"),
+    [
+        ("ms", "100ms", 100),
+        ("ms", "0.2s", 200),
+        ("ms", {"milliseconds": 200}, 200),
+        ("us", "1100 us", 1100),
+        ("us", "1.1ms", 1100),
+    ],
+)
+def test_time_period_enum_valid(unit: str, value: object, expected: int) -> None:
+    mapping = {100: "A", 200: "B", 1100: "C"}
+    result = cv.time_period_enum(mapping, unit=unit)(value)
+    reference = cv.enum(mapping, int=True)(expected)
+    assert result == reference
+    assert type(result) is type(reference)
+    assert result.enum_value == reference.enum_value
+
+
+@pytest.mark.parametrize(
+    ("unit", "value", "match"),
+    [
+        ("ms", "150ms", "Unknown value '150ms', valid options are 100ms, 200ms"),
+        ("ms", "1100us", "Maximum precision is milliseconds"),
+        ("ms", "-100ms", "value must be at least"),
+        ("ms", 100, "has no time"),
+        ("us", "100ns", "Maximum precision is microseconds"),
+    ],
+)
+def test_time_period_enum_invalid(unit: str, value: object, match: str) -> None:
+    with pytest.raises(Invalid, match=match):
+        cv.time_period_enum({100: "A", 200: "B"}, unit=unit)(value)
+
+
+def test_time_period_enum_schema_extract() -> None:
+    extracted = cv.time_period_enum({100: "A", 200: "B"})(SCHEMA_EXTRACT)
+    assert list(extracted) == ["100ms", "200ms"]
 
 
 # ---------------------------------------------------------------------------
@@ -2618,6 +3235,7 @@ def test_looks_like_returning_lambda(value: str, expected: bool) -> None:
 
 def test_dimensions_list_valid() -> None:
     assert cv.dimensions([320, 240]) == [320, 240]
+    assert cv.dimensions(["320", "240"]) == [320, 240]
 
 
 def test_dimensions_list_wrong_length() -> None:
@@ -2635,6 +3253,32 @@ def test_dimensions_list_non_positive() -> None:
         cv.dimensions([0, 240])
 
 
+@pytest.mark.parametrize(
+    "value",
+    [
+        # int() raises TypeError on None and OverflowError on +/-inf, escaping
+        # validation as a traceback; floats were silently truncated instead of
+        # rejected ([1.9, 2.5] became [1, 2]), and booleans coerced to 0/1
+        [None, 240],
+        [float("inf"), 240],
+        [-float("inf"), 240],
+        [float("nan"), 240],
+        [1.9, 2.5],
+        [320.0, 240],
+        [True, 240],
+        [False, 240],
+        # spellings int() accepts but that are not plain integers
+        ["3_20", 240],
+        [" 320 ", 240],
+        ["+320", 240],
+        ["٣٢٠", 240],
+    ],
+)
+def test_dimensions_list_non_integer_elements(value: list) -> None:
+    with pytest.raises(Invalid, match="must be integers"):
+        cv.dimensions(value)
+
+
 def test_dimensions_string_valid() -> None:
     assert cv.dimensions("320x240") == [320, 240]
 
@@ -2647,6 +3291,18 @@ def test_dimensions_number_invalid() -> None:
 def test_dimensions_string_invalid() -> None:
     with pytest.raises(Invalid, match="Only WIDTHxHEIGHT"):
         cv.dimensions("notdimensions")
+
+
+@pytest.mark.parametrize("value", ["320x240px", "320x240,", "320x240junk"])
+def test_dimensions_string_trailing_garbage(value: str) -> None:
+    # re.match() left the pattern unanchored at the end, so trailing garbage
+    # was silently dropped instead of rejected
+    with pytest.raises(Invalid, match="Only WIDTHxHEIGHT"):
+        cv.dimensions(value)
+
+
+def test_dimensions_string_whitespace_still_valid() -> None:
+    assert cv.dimensions(" 320 x 240 ") == [320, 240]
 
 
 # ---------------------------------------------------------------------------
@@ -2666,6 +3322,14 @@ def test_entity_id_no_dot() -> None:
 def test_entity_id_invalid_char() -> None:
     with pytest.raises(Invalid, match="Invalid character"):
         cv.entity_id("light.living!room")
+
+
+@pytest.mark.parametrize("value", ["sensor.", ".sensor", "."])
+def test_entity_id_empty_part(value: str) -> None:
+    # The per-character check never ran for an empty part, so a trailing or
+    # leading dot silently passed validation
+    with pytest.raises(Invalid, match="form '<domain>\\.<object_id>'"):
+        cv.entity_id(value)
 
 
 # ---------------------------------------------------------------------------
@@ -2714,6 +3378,38 @@ def test_typed_schema_with_enum() -> None:
     result = schema({"type": "foo"})
     assert result["type"] == "foo"
     assert result["type"].enum_value == 42
+
+
+def test_typed_schema_reused_validator_follows_a_replaced_entry() -> None:
+    schemas = {"foo": cv.Schema({cv.Optional("x"): cv.int_})}
+    schema = cv.typed_schema(schemas)
+    assert schema({"type": "foo", "x": 5}) == {"type": "foo", "x": 5}
+    assert schema({"type": "foo", "x": 6}) == {"type": "foo", "x": 6}
+    schemas["foo"] = cv.Schema({cv.Optional("x"): cv.string})
+    assert schema({"type": "foo", "x": 5}) == {"type": "foo", "x": "5"}
+
+
+@pytest.mark.parametrize("combinator", ["All", "Any"])
+def test_direct_calls_match_voluptuous(combinator: str) -> None:
+    validators = (cv.int_, cv.Range(min=0, max=10))
+    ours = getattr(cv, combinator)(*validators)
+    theirs = getattr(vol, combinator)(*validators)
+    for value in ("5", 3, "x", 11, "7"):
+        try:
+            expected = theirs(value)
+        except vol.Invalid as err:
+            with pytest.raises(type(err), match=re.escape(str(err))):
+                ours(value)
+        else:
+            assert ours(value) == expected
+
+
+def test_direct_any_compiles_only_the_branches_it_tries() -> None:
+    validator = cv.Any(cv.int_, cv.possibly_negative_percentage)
+    assert validator("5") == 5
+    assert len(validator._direct_schemas) == 1
+    assert validator("50%") == 0.5
+    assert len(validator._direct_schemas) == 2
 
 
 # ---------------------------------------------------------------------------
@@ -2832,6 +3528,15 @@ def test_validate_registry_entry_none_value() -> None:
     assert "foo" in result
 
 
+def test_validate_registry_entry_does_not_mutate_input() -> None:
+    # the `{}` substituted for a null value must not land in the caller's
+    # (YAML-parsed) mapping: copy first, mutate after
+    registry = _make_registry("foo")
+    original = {"foo": None}
+    cv.validate_registry_entry("action", registry)(original)
+    assert original == {"foo": None}
+
+
 def test_validate_registry_entry_no_type_id() -> None:
     registry = _make_registry("foo", type_id=None)
     result = cv.validate_registry_entry("action", registry)({"foo": {}})
@@ -2900,9 +3605,21 @@ def test_git_ref_valid() -> None:
     assert cv.git_ref("v1.2.3") == "v1.2.3"
 
 
-def test_git_ref_invalid() -> None:
+@pytest.mark.parametrize("ref", ["main", "release/v6.0", "feat+x", "a1b2c3d4"])
+def test_git_ref_valid_chars(ref: str) -> None:
+    assert cv.git_ref(ref) == ref
+
+
+@pytest.mark.parametrize("ref", ["main hi there", "a:b", "x~1", "", "main\n"])
+def test_git_ref_invalid(ref: str) -> None:
     with pytest.raises(Invalid, match="Not a valid git ref"):
-        cv.git_ref("!!!")
+        cv.git_ref(ref)
+
+
+@pytest.mark.parametrize("ref", [1.0, 2025, None])
+def test_git_ref_not_string(ref: object) -> None:
+    with pytest.raises(Invalid, match="Must be string"):
+        cv.git_ref(ref)
 
 
 def test_source_refresh_always() -> None:
@@ -3070,6 +3787,34 @@ def test_validate_source_shorthand_github_pr(setup_core: Path) -> None:
     assert result[CONF_REF] == "pull/1234/head"
 
 
+def test_validate_source_shorthand_github_ref_with_slash(setup_core: Path) -> None:
+    result = cv.validate_source_shorthand("github://user/repo@release/v1")
+    assert result[CONF_REF] == "release/v1"
+
+
+def test_validate_source_shorthand_github_ref_keeps_all_chars(
+    setup_core: Path,
+) -> None:
+    result = cv.validate_source_shorthand("github://user/repo@feat+x")
+    assert result[CONF_REF] == "feat+x"
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "github://esphome/esphome/esphome/components@dev",
+        "github://user/repo/",
+        "github://user/repo@main hi",
+        "github://pr#1234abc",
+    ],
+)
+def test_validate_source_shorthand_rejects_trailing_text(
+    setup_core: Path, value: str
+) -> None:
+    with pytest.raises(Invalid, match="not a file system path"):
+        cv.validate_source_shorthand(value)
+
+
 def test_validate_source_shorthand_invalid(setup_core: Path) -> None:
     with pytest.raises(Invalid, match="not a file system path"):
         cv.validate_source_shorthand("notvalid")
@@ -3081,6 +3826,11 @@ def test_rename_key_present() -> None:
 
 def test_rename_key_absent() -> None:
     assert cv.rename_key("old", "new")({"other": 5}) == {"other": 5}
+
+
+@pytest.mark.parametrize("value", ["an_id", 1, None, ["old"]])
+def test_rename_key_non_dict_passes_through(value: object) -> None:
+    assert cv.rename_key("old", "new")(value) == value
 
 
 def test_rename_key_no_removed_in_is_silent(
@@ -3143,6 +3893,116 @@ def test_file__existing_relative_path(setup_core: Path) -> None:
     (setup_core / "partitions.csv").write_text("csv\n")
 
     assert cv.file_("partitions.csv") == setup_core / "partitions.csv"
+
+
+def _package_value(setup_core: Path, path: str = "assets/ui.js") -> tuple[Path, str]:
+    """Write a package file next to an ``assets/`` dir; return the dir and its loaded *path* value."""
+    package_dir = setup_core / ".esphome" / "packages" / "abc123" / "vendor"
+    (package_dir / "assets").mkdir(parents=True)
+    (package_dir / "assets" / "ui.js").write_text("js\n")
+    (package_dir / "device.yaml").write_text(f"path: {path}\n")
+    return package_dir, load_yaml(package_dir / "device.yaml")["path"]
+
+
+def test_file__resolves_relative_to_the_declaring_document(setup_core: Path) -> None:
+    """A package's own asset path resolves against the package file when the config dir lacks it."""
+    package_dir, value = _package_value(setup_core)
+
+    assert cv.file_(value) == package_dir / "assets" / "ui.js"
+
+
+def test_file__resolves_a_substituted_path_against_the_use_site(
+    setup_core: Path,
+) -> None:
+    package_dir, _ = _package_value(setup_core)
+    (package_dir / "device.yaml").write_text(
+        "substitutions:\n  ui: assets/ui.js\npath: ${ui}\n"
+    )
+    config = do_substitution_pass(load_yaml(package_dir / "device.yaml"))
+
+    assert cv.file_(config["path"]) == package_dir / "assets" / "ui.js"
+
+
+def test_file__result_is_absolute_for_a_relative_document(
+    setup_core: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A document loaded by a cwd-relative path still yields an absolute result."""
+    package_dir, _ = _package_value(setup_core)
+    monkeypatch.chdir(setup_core)
+    value = load_yaml(Path(".esphome/packages/abc123/vendor/device.yaml"))["path"]
+
+    result = cv.file_(value)
+
+    assert result.is_absolute()
+    assert result == package_dir / "assets" / "ui.js"
+
+
+def test_file__config_dir_entry_of_the_wrong_kind_does_not_shadow_the_package(
+    setup_core: Path,
+) -> None:
+    package_dir, value = _package_value(setup_core)
+    (setup_core / "assets" / "ui.js").mkdir(parents=True)
+
+    assert cv.file_(value) == package_dir / "assets" / "ui.js"
+
+
+def test_file__miss_names_the_declaring_document(setup_core: Path) -> None:
+    package_dir, value = _package_value(setup_core, "assets/other.js")
+
+    with pytest.raises(Invalid, match="Could not find file") as excinfo:
+        cv.file_(value)
+
+    assert f"Also looked next to {package_dir / 'device.yaml'}" in str(excinfo.value)
+
+
+def test_file__document_spelled_through_dotdot_in_the_config_dir_adds_no_hint(
+    setup_core: Path,
+) -> None:
+    (setup_core / "sub").mkdir()
+    (setup_core / "device.yaml").write_text("path: assets/other.js\n")
+    value = load_yaml(setup_core / "sub" / ".." / "device.yaml")["path"]
+
+    with pytest.raises(Invalid) as excinfo:
+        cv.file_(value)
+
+    assert "Also looked" not in str(excinfo.value)
+
+
+def test_file__wrong_kind_beside_the_document_is_reported(setup_core: Path) -> None:
+    package_dir, value = _package_value(setup_core, "assets")
+
+    with pytest.raises(Invalid, match="is not a file") as excinfo:
+        cv.file_(value)
+
+    assert str(package_dir / "assets") in str(excinfo.value)
+
+
+def test_file__config_dir_wins_over_the_declaring_document(setup_core: Path) -> None:
+    _, value = _package_value(setup_core)
+    (setup_core / "assets").mkdir()
+    (setup_core / "assets" / "ui.js").write_text("local\n")
+
+    assert cv.file_(value) == setup_core / "assets" / "ui.js"
+
+
+def test_file__declared_in_an_in_memory_document_is_not_resolved(
+    setup_core: Path,
+) -> None:
+    """A value whose source document isn't on disk falls through to the config-dir error."""
+    value = parse_yaml(Path("<unicode string>"), io.StringIO("path: assets/ui.js\n"))[
+        "path"
+    ]
+
+    with pytest.raises(Invalid, match="Could not find file"):
+        cv.file_(value)
+
+
+def test_directory_resolves_relative_to_the_declaring_document(
+    setup_core: Path,
+) -> None:
+    package_dir, value = _package_value(setup_core, "assets")
+
+    assert cv.directory(value) == package_dir / "assets"
 
 
 def test_file__missing_raises(setup_core: Path) -> None:
@@ -3215,6 +4075,16 @@ def test_file__remapped_path_is_directory_raises(setup_core: Path) -> None:
         cv.file_("/original/config/headers")
 
 
+def test_toolchain_enum() -> None:
+    supported = (Toolchain.ESP_IDF, Toolchain.PLATFORMIO)
+    validator = cv.toolchain_enum(supported)
+
+    assert validator(SCHEMA_EXTRACT) == supported
+    assert validator("ESP-IDF") is Toolchain.ESP_IDF
+    with pytest.raises(Invalid, match="Unknown value 'zephyr'"):
+        validator("zephyr")
+
+
 def test_require_platformio_toolchain() -> None:
     """Platforms with only the PlatformIO backend reject other toolchains."""
     validator = cv.require_platformio_toolchain("RP2")
@@ -3256,3 +4126,54 @@ def test_every_platformio_only_platform_rejects_arduino_toolchain(
     CORE.toolchain = Toolchain.ARDUINO
     with pytest.raises(Invalid, match="Unsupported toolchain 'arduino'"):
         module.CONFIG_SCHEMA(dict(minimal_config))
+
+
+def test_git_schema_password_is_sensitive() -> None:
+    """A git source password is tagged for redaction and keeps its value."""
+    config = cv.GIT_SCHEMA(
+        {"url": "https://example.com/repo.git", "password": "hunter2"}
+    )
+    assert isinstance(config["password"], Sensitive)
+    assert config["password"] == "hunter2"
+
+
+@pytest.mark.parametrize("validator", [cv.poll_update_interval, cv.poll_interval])
+def test_poll_interval__rejects_over_int32_max(
+    validator: Callable[[str], cv.TimePeriodMilliseconds],
+) -> None:
+    """Pollers keep 32-bit wrapping deadlines, so intervals over INT32_MAX ms are rejected."""
+    assert validator("2147483647ms").total_milliseconds == 2**31 - 1
+    with pytest.raises(cv.Invalid, match="about 24.8 days"):
+        validator("2147483648ms")
+    with pytest.raises(cv.Invalid, match="about 24.8 days"):
+        validator("30d")
+
+
+def test_update_interval__not_capped() -> None:
+    """Non-polling options share cv.update_interval, so it keeps accepting long intervals."""
+    assert cv.update_interval("30d").total_milliseconds == 30 * 24 * 3600 * 1000
+
+
+def test_polling_component_schema__caps_update_interval() -> None:
+    """The polling update_interval is capped, and 'never' still disables polling."""
+    schema = cv.polling_component_schema("60s")
+    assert schema({"update_interval": "never"})["update_interval"] == (
+        cv.TimePeriodMilliseconds(milliseconds=SCHEDULER_DONT_RUN)
+    )
+    with pytest.raises(cv.Invalid, match="about 24.8 days"):
+        schema({"update_interval": "30d"})
+
+
+def test_poll_update_interval__numeric_never() -> None:
+    """The numeric form of never (4294967295ms) still disables polling."""
+    never = cv.TimePeriodMilliseconds(milliseconds=SCHEDULER_DONT_RUN)
+    assert cv.poll_update_interval("4294967295ms") == never
+    # interval:, component.resume and addressable_light accepted it before the cap too
+    assert cv.poll_interval("4294967295ms") == never
+    with pytest.raises(cv.Invalid, match="about 24.8 days"):
+        cv.poll_interval("4294967294ms")
+    schema = cv.polling_component_schema("60s")
+    assert schema({"update_interval": "4294967295ms"})["update_interval"] == never
+    # One below the sentinel is just a too-long interval
+    with pytest.raises(cv.Invalid, match="about 24.8 days"):
+        cv.poll_update_interval("4294967294ms")

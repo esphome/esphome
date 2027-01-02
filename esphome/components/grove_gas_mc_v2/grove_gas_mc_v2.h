@@ -8,10 +8,8 @@
 namespace esphome::grove_gas_mc_v2 {
 
 class GroveGasMultichannelV2Component final : public PollingComponent, public i2c::I2CDevice {
-  SUB_SENSOR(tvoc)
-  SUB_SENSOR(carbon_monoxide)
-  SUB_SENSOR(nitrogen_dioxide)
-  SUB_SENSOR(ethanol)
+  SUB_SENSORS((tvoc, "TVOC"), (carbon_monoxide, "Carbon Monoxide"), (nitrogen_dioxide, "Nitrogen Dioxide"),
+              (ethanol, "Ethanol"))
 
  public:
   /// Setup the sensor and test for a connection.
@@ -22,13 +20,6 @@ class GroveGasMultichannelV2Component final : public PollingComponent, public i2
   void dump_config() override;
 
  protected:
-  enum ErrorCode {
-    UNKNOWN,
-    COMMUNICATION_FAILED,
-    APP_INVALID,
-    APP_START_FAILED,
-  } error_code_{UNKNOWN};
-
   bool read_sensor_(uint8_t address, sensor::Sensor *sensor);
 };
 

@@ -27,8 +27,7 @@ FINAL_VALIDATE_SCHEMA = cv.All(
 
 
 async def to_code(config: ConfigType) -> None:
-    var = await fan.new_fan(config)
+    var = await fan.new_fan(config, preferences=False)
     await cg.register_component(var, config)
 
-    source = await cg.get_variable(config[CONF_SOURCE_ID])
-    cg.add(var.set_source(source))
+    await cg.add_variable(var.set_source, config[CONF_SOURCE_ID])

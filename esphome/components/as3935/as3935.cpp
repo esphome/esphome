@@ -3,7 +3,7 @@
 
 namespace esphome::as3935 {
 
-static const char *const TAG = "as3935";
+ESPHOME_LOG_TAG(TAG, "as3935");
 
 void AS3935Component::setup() {
   this->irq_pin_->setup();
@@ -35,8 +35,7 @@ void AS3935Component::dump_config() {
   LOG_BINARY_SENSOR("  ", "Thunder alert", this->thunder_alert_binary_sensor_);
 #endif
 #ifdef USE_SENSOR
-  LOG_SENSOR("  ", "Distance", this->distance_sensor_);
-  LOG_SENSOR("  ", "Lightning energy", this->energy_sensor_);
+  LOG_SUB_SENSORS(this);
 #endif
 }
 
@@ -59,12 +58,10 @@ void AS3935Component::loop() {
 #endif
 #ifdef USE_SENSOR
     uint8_t distance = this->get_distance_to_storm_();
-    if (this->distance_sensor_ != nullptr)
-      this->distance_sensor_->publish_state(distance);
+    PUBLISH_STATE(this->distance_sensor_, distance);
 
     uint32_t energy = this->get_lightning_energy_();
-    if (this->energy_sensor_ != nullptr)
-      this->energy_sensor_->publish_state(energy);
+    PUBLISH_STATE(this->lightning_energy_sensor_, energy);
 #endif
   }
 }
@@ -82,7 +79,7 @@ void AS3935Component::write_indoor(bool indoor) {
 // IRQ Pin.
 void AS3935Component::write_watchdog_threshold(uint8_t watchdog_threshold) {
   ESP_LOGV(TAG, "Setting watchdog sensitivity to %d", watchdog_threshold);
-  if ((watchdog_threshold < 1) || (watchdog_threshold > 10))  // 10 is the max sensitivity setting
+  if (watchdog_threshold > 10)  // 0 is the most sensitive setting, 10 the least
     return;
   this->write_register(THRESHOLD, THRESH_MASK, watchdog_threshold, 0);
 }
@@ -94,7 +91,7 @@ void AS3935Component::write_watchdog_threshold(uint8_t watchdog_threshold) {
 // Check datasheet for specific noise level tolerances when setting this register.
 void AS3935Component::write_noise_level(uint8_t noise_level) {
   ESP_LOGV(TAG, "Setting noise level to %d", noise_level);
-  if ((noise_level < 1) || (noise_level > 7))
+  if (noise_level > 7)
     return;
 
   this->write_register(THRESHOLD, NOISE_FLOOR_MASK, noise_level, 4);
@@ -106,7 +103,7 @@ void AS3935Component::write_noise_level(uint8_t noise_level) {
 // at the cost of sensitivity to distant events.
 void AS3935Component::write_spike_rejection(uint8_t spike_rejection) {
   ESP_LOGV(TAG, "Setting spike rejection to %d", spike_rejection);
-  if ((spike_rejection < 1) || (spike_rejection > 11))
+  if (spike_rejection > 11)
     return;
 
   this->write_register(LIGHTNING_REG, SPIKE_MASK, spike_rejection, 0);
@@ -293,10 +290,10 @@ bool AS3935Component::calibrate_oscillator() {
   // reg_val_trco &= CALIB_MASK;
   // reg_val_trco >>= 6;
   if (!reg_val_srco && !reg_val_trco) {  // Zero upon success
-    ESP_LOGI(TAG, "Calibration was succesful");
+    ESP_LOGI(TAG, "Calibration was successful");
     return true;
   } else {
-    ESP_LOGW(TAG, "Calibration was NOT succesful");
+    ESP_LOGW(TAG, "Calibration was NOT successful");
     return false;
   }
 }

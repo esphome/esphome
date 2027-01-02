@@ -39,6 +39,15 @@ struct RemoteTransmitterComponentStore {
   uint32_t index{0};
 };
 #endif
+
+// A transmit requested before setup(), such as from on_boot; setup() sends it
+struct EarlyTransmit {
+  remote_base::RemoteTransmitData data;
+  uint32_t send_times;
+  uint32_t send_wait;
+  uint16_t seq;
+};
+static constexpr size_t MAX_EARLY_TRANSMITS = 8;
 #endif
 
 class RemoteTransmitterComponent final : public remote_base::RemoteTransmitterBase,
@@ -77,11 +86,34 @@ class RemoteTransmitterComponent final : public remote_base::RemoteTransmitterBa
   static void advance_active_isr();
 #endif
 
-  Trigger<> *get_transmit_trigger() { return &this->transmit_trigger_; }
-  Trigger<> *get_complete_trigger() { return &this->complete_trigger_; }
+#ifdef USE_REMOTE_TRANSMITTER_TRANSMIT_TRIGGER
+  void set_on_transmit(void (*callback)()) { this->on_transmit_ = callback; }
+#endif
+#ifdef USE_REMOTE_TRANSMITTER_COMPLETE_TRIGGER
+  void set_on_complete(void (*callback)()) { this->on_complete_ = callback; }
+#endif
 
  protected:
   void send_internal(uint32_t send_times, uint32_t send_wait) override;
+  // the API reply is answered before the user's on_complete automation; sent is false on a
+  // bail-out that never put the frame on the wire, on_complete fires either way
+  void fire_complete_(bool sent = true) {
+    this->notify_complete_(sent);
+#ifdef USE_REMOTE_TRANSMITTER_COMPLETE_TRIGGER
+    if (this->on_complete_ != nullptr)
+      this->on_complete_();
+#endif
+  }
+  void fire_transmit_() {
+#ifdef USE_REMOTE_TRANSMITTER_TRANSMIT_TRIGGER
+    if (this->on_transmit_ != nullptr)
+      this->on_transmit_();
+#endif
+  }
+#if (defined(USE_ESP32) && SOC_RMT_SUPPORTED) || defined(USE_LIBRETINY_VARIANT_RTL8720C) || \
+    defined(REMOTE_TRANSMITTER_BK_PWM)
+  void flush_pending_completion() override;
+#endif
 #if defined(USE_ESP8266) || \
     (defined(USE_LIBRETINY) && !defined(USE_LIBRETINY_VARIANT_RTL8720C) && !defined(REMOTE_TRANSMITTER_BK_PWM)) || \
     defined(USE_RP2) || (defined(USE_ESP32) && !SOC_RMT_SUPPORTED)
@@ -141,6 +173,11 @@ class RemoteTransmitterComponent final : public remote_base::RemoteTransmitterBa
 #endif
 
 #if defined(USE_ESP32) && SOC_RMT_SUPPORTED
+  // log the failed RMT call and mark the component failed
+  void fail_(esp_err_t error, const LogString *reason);
+  // false when the frame cannot be sent now: before setup() it is kept for setup() to send,
+  // after a failed setup both triggers fire
+  bool can_send_(uint32_t send_times, uint32_t send_wait);
   void configure_rmt_();
   void wait_for_rmt_();
 
@@ -150,21 +187,25 @@ class RemoteTransmitterComponent final : public remote_base::RemoteTransmitterBa
 #else
   std::vector<rmt_symbol_word_t> rmt_temp_;
 #endif
+  // allocated by the first transmit before setup(), freed by setup()
+  FixedVector<EarlyTransmit> early_;
   uint32_t current_carrier_frequency_{38000};
   bool initialized_{false};
   bool with_dma_{false};
   bool eot_level_{false};
   rmt_channel_handle_t channel_{NULL};
   rmt_encoder_handle_t encoder_{NULL};
-  esp_err_t error_code_{ESP_OK};
-  std::string error_string_;
   bool inverted_{false};
   bool non_blocking_{false};
 #endif
   uint8_t carrier_duty_percent_{50};
 
-  Trigger<> transmit_trigger_;
-  Trigger<> complete_trigger_;
+#ifdef USE_REMOTE_TRANSMITTER_TRANSMIT_TRIGGER
+  void (*on_transmit_)(){nullptr};
+#endif
+#ifdef USE_REMOTE_TRANSMITTER_COMPLETE_TRIGGER
+  void (*on_complete_)(){nullptr};
+#endif
 };
 
 }  // namespace esphome::remote_transmitter

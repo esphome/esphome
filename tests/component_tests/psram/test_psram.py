@@ -5,6 +5,9 @@ from typing import Any
 import pytest
 
 from esphome.components.esp32 import (
+    KEY_ESP32,
+    KEY_IDF_VERSION,
+    KEY_SDKCONFIG_OPTIONS,
     KEY_VARIANT,
     VARIANT_ESP32,
     VARIANT_ESP32C2,
@@ -21,6 +24,7 @@ from esphome.components.esp32 import (
 )
 import esphome.config_validation as cv
 from esphome.const import CONF_ESPHOME, PlatformFramework
+from esphome.core import CORE
 from tests.component_tests.types import SetCoreConfigCallable
 
 UNSUPPORTED_PSRAM_VARIANTS = [
@@ -255,3 +259,24 @@ def test_psram_final_validation(
     else:
         # This should not raise an exception
         FINAL_VALIDATE_SCHEMA(validated_config)
+
+
+def test_external_task_stack_uses_the_current_kconfig_name(
+    set_core_config: SetCoreConfigCallable,
+) -> None:
+    """The external task stack is requested with the current Kconfig option name."""
+    set_core_config(
+        PlatformFramework.ESP32_IDF,
+        platform_data={
+            KEY_VARIANT: VARIANT_ESP32,
+            KEY_IDF_VERSION: cv.Version(5, 4, 3),
+            KEY_SDKCONFIG_OPTIONS: {},
+        },
+    )
+    from esphome.components.psram import request_external_task_stack
+
+    request_external_task_stack()
+
+    assert CORE.data[KEY_ESP32][KEY_SDKCONFIG_OPTIONS] == {
+        "CONFIG_FREERTOS_TASK_CREATE_ALLOW_EXT_MEM": True
+    }

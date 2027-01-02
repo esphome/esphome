@@ -17,6 +17,7 @@ const uint8_t DAIKIN_MODE_DRY = 0x20;
 const uint8_t DAIKIN_MODE_FAN = 0x60;
 const uint8_t DAIKIN_MODE_OFF = 0x00;
 const uint8_t DAIKIN_MODE_ON = 0x01;
+static constexpr uint8_t DAIKIN_MODE_MARKER = 0x08;  // Always set in the state frame mode byte
 
 // Fan Speed
 const uint8_t DAIKIN_FAN_AUTO = 0xA0;
@@ -36,6 +37,8 @@ const uint32_t DAIKIN_HEADER_SPACE = 1760;
 const uint32_t DAIKIN_BIT_MARK = 400;
 const uint32_t DAIKIN_ONE_SPACE = 1300;
 const uint32_t DAIKIN_ZERO_SPACE = 480;
+static constexpr remote_base::BitTimings DAIKIN_BIT_TIMINGS{
+    .bit_mark = DAIKIN_BIT_MARK, .one_space = DAIKIN_ONE_SPACE, .zero_space = DAIKIN_ZERO_SPACE};
 const uint32_t DAIKIN_MESSAGE_SPACE = 35000;
 
 const uint8_t DAIKIN_DBG_TOLERANCE = 25;
@@ -62,7 +65,6 @@ class DaikinArcClimate final : public climate_ir::ClimateIR {
   void transmit_query_();
   void transmit_state() override;
   climate::ClimateTraits traits() override;
-  uint8_t operation_mode_();
   uint16_t fan_speed_();
   uint8_t temperature_();
   uint8_t humidity_();

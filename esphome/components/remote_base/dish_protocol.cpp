@@ -3,7 +3,7 @@
 
 namespace esphome::remote_base {
 
-static const char *const TAG = "remote.dish";
+ESPHOME_LOG_TAG(TAG, "remote.dish");
 
 static constexpr uint32_t HEADER_HIGH_US = 400;
 static constexpr uint32_t HEADER_LOW_US = 6100;
@@ -20,7 +20,7 @@ void DishProtocol::encode(RemoteTransmitData *dst, const DishData &data) {
 
   //  Typically a DISH device needs to get a command a total of
   //  at least 4 times to accept it.
-  for (uint i = 0; i < 4; i++) {
+  for (uint32_t i = 0; i < 4; i++) {
     // COMMAND (function, in MSB)
     for (uint8_t mask = 1UL << 5; mask; mask >>= 1) {
       if (data.command & mask) {
@@ -39,7 +39,7 @@ void DishProtocol::encode(RemoteTransmitData *dst, const DishData &data) {
       }
     }
     // PADDING
-    for (uint j = 0; j < 6; j++)
+    for (uint32_t j = 0; j < 6; j++)
       dst->item(BIT_HIGH_US, BIT_ZERO_LOW_US);
 
     // FOOTER
@@ -64,7 +64,8 @@ optional<DishData> DishProtocol::decode(RemoteReceiveData src) {
     }
   }
 
-  for (uint8_t mask = 1UL; mask < 1UL << 5; mask <<= 1) {
+  // ADDRESS: 4 bits like encode(), the 6 zero bits after it are the padding
+  for (uint8_t mask = 1UL; mask < 1UL << 4; mask <<= 1) {
     if (src.expect_item(BIT_HIGH_US, BIT_ONE_LOW_US)) {
       data.address |= mask;
     } else if (src.expect_item(BIT_HIGH_US, BIT_ZERO_LOW_US)) {
@@ -73,7 +74,7 @@ optional<DishData> DishProtocol::decode(RemoteReceiveData src) {
       return {};
     }
   }
-  for (uint j = 0; j < 6; j++) {
+  for (uint32_t j = 0; j < 6; j++) {
     if (!src.expect_item(BIT_HIGH_US, BIT_ZERO_LOW_US)) {
       return {};
     }

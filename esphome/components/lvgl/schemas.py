@@ -3,7 +3,8 @@ import functools
 from typing import Any
 
 from esphome import config_validation as cv
-from esphome.automation import Trigger, validate_automation
+from esphome.automation import validate_automation
+from esphome.components.binary_sensor import DOMAIN as BINARY_SENSOR_DOMAIN
 from esphome.components.mapping import mapping_class
 from esphome.components.time import RealTimeClock
 from esphome.config_validation import prepend_path
@@ -24,8 +25,7 @@ from esphome.const import (
     CONF_X,
     CONF_Y,
 )
-from esphome.core import TimePeriod
-from esphome.core.config import StartupTrigger
+from esphome.core.config import StartupCallback
 from esphome.schema_extractors import (
     SCHEMA_EXTRACT,
     EnableSchemaExtraction,
@@ -49,7 +49,6 @@ from .defines import (
     VALUE_ON_UPDATE,
     VALUE_ON_VALUE,
     get_remapped_uses,
-    is_press_event,
 )
 from .helpers import CONF_IF_NAN, validate_printf
 from .layout import (
@@ -60,14 +59,13 @@ from .layout import (
     layout_validator,
 )
 from .lv_validation import lv_color, lv_font, lv_gradient, lv_image, opacity
-from .lvcode import UPDATE_EVENT, LvglComponent, lv_event_t_ptr
+from .lvcode import UPDATE_EVENT, LvglComponent
 from .types import (
     LV_EVENT,
     LVEncoderListener,
     LvType,
     lv_group_t,
     lv_obj_t,
-    lv_point_t,
     lv_pseudo_button_t,
     lv_style_t,
 )
@@ -141,14 +139,13 @@ LIST_ACTION_SCHEMA = cv.ensure_list(
     )
 )
 
-PRESS_TIME = cv.All(
-    lvalid.lv_milliseconds, cv.Range(max=TimePeriod(milliseconds=65535))
-)
+PRESS_TIME = cv.time_period_range(lvalid.lv_milliseconds, max="65535ms")
 
 ENCODER_SCHEMA = cv.Schema(
     {
         cv.GenerateID(): cv.All(
-            cv.declare_id(LVEncoderListener), cv.requires_component("binary_sensor")
+            cv.declare_id(LVEncoderListener),
+            cv.requires_component(BINARY_SENSOR_DOMAIN),
         ),
         cv.Optional(CONF_GROUP): cv.declare_id(lv_group_t),
         cv.Optional(df.CONF_INITIAL_FOCUS): cv.All(
@@ -292,8 +289,8 @@ BASE_PROPS = {
         "LV_TEXT_DECOR_", "NONE", "UNDERLINE", "STRIKETHROUGH"
     ).several_of,
     "text_font": lv_font,
-    "text_letter_space": lvalid.lv_positive_int,
-    "text_line_space": lvalid.lv_positive_int,
+    "text_letter_space": lvalid.lv_int,
+    "text_line_space": lvalid.lv_int,
     "text_opa": lvalid.opacity,
     "text_outline_stroke_color": lvalid.lv_color,
     "text_outline_stroke_opa": lvalid.opacity,
@@ -380,16 +377,11 @@ FULL_STYLE_SCHEMA = STYLE_SCHEMA.extend(
 )
 
 # Object states. Top level properties apply to MAIN
-STATE_SCHEMA = cv.Schema(
-    {cv.Optional(state): STYLE_SCHEMA for state in df.STATES}
-).extend(STYLE_SCHEMA)
+STATE_SCHEMA = cv.Schema(cv.indexed_keys(df.STATES, STYLE_SCHEMA)).extend(STYLE_SCHEMA)
 # Setting object states
-SET_STATE_SCHEMA = cv.Schema(
-    {cv.Optional(state): lvalid.lv_bool for state in df.STATES}
-)
+SET_STATE_SCHEMA = cv.Schema(cv.indexed_keys(df.STATES, lvalid.lv_bool))
 # Setting object flags
-FLAG_SCHEMA = cv.Schema({cv.Optional(flag): lvalid.lv_bool for flag in df.OBJ_FLAGS})
-FLAG_LIST = cv.ensure_list(df.LV_OBJ_FLAG.one_of)
+FLAG_SCHEMA = cv.Schema(cv.indexed_keys(df.OBJ_FLAGS, lvalid.lv_bool))
 
 VALUE_TRIGGER_SCHEMA = {
     cv.Optional(CONF_TRIGGER, default=CONF_ON_VALUE): cv.one_of(
@@ -421,7 +413,7 @@ def part_dict(parts: tuple[str, ...] | list[str]) -> dict[Any, Any]:
     return {
         **STATE_SCHEMA.schema,
         **FLAG_SCHEMA.schema,
-        **{cv.Optional(part): STATE_SCHEMA for part in parts},
+        **cv.indexed_keys(parts, STATE_SCHEMA),
     }
 
 
@@ -465,28 +457,10 @@ def automation_schema(typ: LvType) -> dict[Any, Any]:
     events = df.LV_EVENT_TRIGGERS + df.SWIPE_TRIGGERS
     if typ.has_on_value:
         events = events + (CONF_ON_VALUE, CONF_ON_UPDATE)
-    args = typ.get_arg_type()
-
-    def get_trigger_args(event):
-        result = args.copy()
-        if is_press_event(event):
-            result.append(lv_point_t)
-        result.append(lv_event_t_ptr)
-        return result
-
     return {
-        **{
-            cv.Optional(event): _lazy_validate_automation(
-                {
-                    cv.GenerateID(CONF_TRIGGER_ID): cv.declare_id(
-                        Trigger.template(*get_trigger_args(event))
-                    ),
-                }
-            )
-            for event in events
-        },
+        **{cv.Optional(event): _lazy_validate_automation({}) for event in events},
         cv.Optional(CONF_ON_BOOT): _lazy_validate_automation(
-            {cv.GenerateID(CONF_TRIGGER_ID): cv.declare_id(StartupTrigger)}
+            {cv.GenerateID(CONF_TRIGGER_ID): cv.declare_id(StartupCallback)}
         ),
     }
 
@@ -536,8 +510,8 @@ def base_update_schema(widget_type: WidgetType | LvType, parts):
 
 
 # Memoize obj_dict() the same way _OBJ_SCHEMA_CACHE memoizes obj_schema().
-# automation_schema(w.w_type) builds fresh Trigger.template(...) objects on
-# every call, so without this cache _theme_schema pays that cost per widget
+# automation_schema(w.w_type) builds fresh automation validators on every
+# call, so without this cache _theme_schema pays that cost per widget
 # per validation. Callers must treat the returned dict as immutable. The
 # _theme_schema caller spreads it into a fresh dict, which is safe; the
 # obj_schema caller passes it directly to cv.Schema(...) -- voluptuous stores
@@ -670,11 +644,7 @@ def theme_update_schema(value: dict) -> dict:
     for w_name, style in validated.items():
         for part, states in collect_parts(style).items():
             for state, props in states.items():
-                # collect_parts() unconditionally seeds a main/default entry
-                # even when nothing was set for it (e.g. `{pressed: {...}}`
-                # alone) -- skip combos with no properties so a request for
-                # one state doesn't also create an unused, empty main/default
-                # style that gets attached to every widget of this type.
+                # Skip states with no properties
                 if not props:
                     continue
                 df.get_theme_update_requests().setdefault(w_name, {})[(part, state)] = (

@@ -11,7 +11,7 @@
 #include "esphome/core/helpers.h"
 #include "esphome/core/static_task.h"
 
-#include <ducking.h>  // esp-audio-libs
+#include <gain.h>  // esp-audio-libs
 
 #include <freertos/event_groups.h>
 
@@ -30,7 +30,7 @@ namespace esphome::mixer_speaker {
  *    the number of channels required for the output speaker.
  *  - In queue mode, the audio sent to the SourceSpeakers can have different sample rates.
  *  - In non-queue mode, the audio sent to the SourceSpeakers must have the same sample rates.
- *  - SourceSpeaker has an internal ring buffer. It also allocates a shared_ptr for an AudioTranserBuffer object.
+ *  - SourceSpeaker has an internal ring buffer. It also allocates a shared_ptr for an AudioTransferBuffer object.
  *  - Audio Data Flow:
  *      - Audio data played on a SourceSpeaker first writes to its internal ring buffer.
  *      - MixerSpeaker task temporarily takes shared ownership of each SourceSpeaker's AudioTransferBuffer.
@@ -56,6 +56,8 @@ class SourceSpeaker final : public speaker::Speaker, public Component {
   void start() override;
   void stop() override;
   void finish() override;
+  /// @brief Goes idle with no timeout, otherwise finishes.
+  void drain() override;
 
   bool has_buffered_data() const override;
 
@@ -88,16 +90,16 @@ class SourceSpeaker final : public speaker::Speaker, public Component {
   void set_parent(MixerSpeaker *parent) { this->parent_ = parent; }
   void set_timeout(uint32_t ms) { this->timeout_ms_ = ms; }
 
-  std::weak_ptr<audio::RingBufferAudioSource> get_audio_source() { return this->audio_source_; }
-
  protected:
   friend class MixerSpeaker;
+  bool has_unplayed_audio() const override;
   esp_err_t start_();
   void enter_stopping_state_();
   void send_command_(uint32_t command_bit, bool wake_loop = false);
 
   MixerSpeaker *parent_;
 
+  // Written on the main loop; read by the mixer task (audio_source_) and play()'s task (ring_buffer_), under a lock
   std::shared_ptr<audio::RingBufferAudioSource> audio_source_;
   std::weak_ptr<ring_buffer::RingBuffer> ring_buffer_;
 
@@ -108,11 +110,11 @@ class SourceSpeaker final : public speaker::Speaker, public Component {
 
   bool pause_state_{false};
 
-  esp_audio_libs::ducking::DuckingState ducking_state_{};
+  esp_audio_libs::gain::GainRamp ducking_ramp_;
 
   std::atomic<uint32_t> pending_playback_frames_{0};
-  std::atomic<uint32_t> playback_delay_frames_{0};  // Frames in output pipeline when this source started contributing
-  std::atomic<bool> has_contributed_{false};        // Tracks if source has contributed during this session
+  // Other sources' frames ahead of this source's in the output pipeline
+  std::atomic<uint32_t> playback_delay_frames_{0};
 
   EventGroupHandle_t event_group_{nullptr};
   uint32_t stopping_start_ms_{0};
@@ -124,7 +126,7 @@ class MixerSpeaker final : public Component {
   void setup() override;
   void loop() override;
 
-  void init_source_speakers(size_t count) { this->source_speakers_.init(count); }
+  void set_source_speaker_storage(std::span<SourceSpeaker *> storage) { this->source_speakers_.init(storage); }
   void add_source_speaker(SourceSpeaker *source_speaker) { this->source_speakers_.push_back(source_speaker); }
 
   /// @brief Starts the mixer task. Called by a source speaker giving the current audio stream information
@@ -151,7 +153,7 @@ class MixerSpeaker final : public Component {
 
   EventGroupHandle_t event_group_{nullptr};
 
-  FixedVector<SourceSpeaker *> source_speakers_;
+  StaticFixedVector<SourceSpeaker *> source_speakers_;
   speaker::Speaker *output_speaker_{nullptr};
 
   uint8_t output_bits_per_sample_;

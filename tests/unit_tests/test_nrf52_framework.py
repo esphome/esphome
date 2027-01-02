@@ -1,29 +1,34 @@
 """Tests for esphome.components.nrf52.framework helpers."""
 
+import errno
 import hashlib
 import os
 from pathlib import Path
 import sys
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import patch
 
 import platformdirs
 import pytest
 
-from esphome.components.nrf52 import _resolve_toolchain
+from esphome.components.nrf52 import _resolve_toolchain, framework
 from esphome.components.nrf52.framework import (
     _PLATFORMIO_PENV_REQUIREMENTS,
     _REQUIREMENTS,
     TOOLCHAIN_VERSION,
     _get_penv_site_packages,
     _get_platformio_penv_path,
-    _get_toolchain_platform_info,
-    _needs_venv_rebuild,
+    _install_toolchain,
     check_and_install,
     get_build_env,
     get_sdk_nrf_tools_path,
+    include_west_project,
     setup_platformio_python_env,
+    wanted_west_projects,
 )
+from esphome.components.zephyr.const import KEY_SYSBUILD, KEY_ZEPHYR
+from esphome.components.zephyr.variants import NRF_CONNECT_SDK
 import esphome.config_validation as cv
 from esphome.config_validation import Version
 from esphome.const import KEY_CORE, KEY_FRAMEWORK_VERSION, Toolchain
@@ -44,31 +49,6 @@ def _isolate_sdk_nrf_install_path(
     env themselves.
     """
     monkeypatch.setenv("ESPHOME_SDK_NRF_PREFIX", str(tmp_path / "sdk_nrf_install"))
-
-
-@pytest.mark.parametrize(
-    ("system", "machine", "expected"),
-    [
-        # default — no branch hit
-        ("Linux", "x86_64", ("linux", "x86_64", "tar.xz")),
-        # arm64 → aarch64 rename
-        ("Linux", "arm64", ("linux", "aarch64", "tar.xz")),
-        # darwin → macos rename only
-        ("Darwin", "x86_64", ("macos", "x86_64", "tar.xz")),
-        # both renames apply
-        ("Darwin", "arm64", ("macos", "aarch64", "tar.xz")),
-        # windows forces x86_64 + 7z; arm64 rename is overwritten
-        ("Windows", "arm64", ("windows", "x86_64", "7z")),
-    ],
-)
-def test_get_toolchain_platform_info(
-    system: str, machine: str, expected: tuple[str, str, str]
-) -> None:
-    with (
-        patch("platform.system", return_value=system),
-        patch("platform.machine", return_value=machine),
-    ):
-        assert _get_toolchain_platform_info() == expected
 
 
 # ---------------------------------------------------------------------------
@@ -103,10 +83,21 @@ def mock_nrf52_ops():
     """Patch all heavy I/O operations used by check_and_install."""
     with (
         patch("esphome.components.nrf52.framework.rmdir") as mock_rmdir,
+        # The toolchain install lives in the shared Zephyr SDK installer
+        patch("esphome.components.zephyr.sdk_install.rmdir", mock_rmdir),
         patch("esphome.components.nrf52.framework.create_venv") as mock_create_venv,
         patch(
             "esphome.components.nrf52.framework.run_command_ok", return_value=True
         ) as mock_run_cmd,
+        # The penv build lives in the shared Zephyr framework helpers
+        patch("esphome.components.zephyr.framework_helpers.rmdir", mock_rmdir),
+        patch(
+            "esphome.components.zephyr.framework_helpers.create_venv",
+            mock_create_venv,
+        ),
+        patch(
+            "esphome.components.zephyr.framework_helpers.run_command_ok", mock_run_cmd
+        ),
         # download_and_extract resolves its internals in framework_helpers,
         # so the download/extract seams are patched there.
         patch(
@@ -136,6 +127,38 @@ def _touch_penv_python(penv: Path) -> None:
     python.touch()
 
 
+def _subcommand(cmd: list[str]) -> str:
+    tool = "west" if "west" in cmd else "pip"
+    return cmd[cmd.index(tool) + 1]
+
+
+def _subcommands(run_command_ok) -> list[str]:
+    """The west or pip subcommand of each command run, in order."""
+    return [_subcommand(c.args[0]) for c in run_command_ok.call_args_list]
+
+
+def _project_filter(run_command_ok) -> str:
+    """The manifest.project-filter value of the last ``west config`` run."""
+    for west_call in reversed(run_command_ok.call_args_list):
+        cmd = west_call.args[0]
+        if "manifest.project-filter" in cmd:
+            return cmd[-1]
+    raise AssertionError("no west config command ran")
+
+
+def _mark_installed(dirs: SimpleNamespace) -> None:
+    """Every install step finished: venv, zephyr requirements, SDK, toolchain."""
+    _mark_venv_ready(dirs.python_env)
+    (dirs.python_env / ".zephyr_reqs_ready").touch()
+    (dirs.framework / ".west").mkdir()
+    (dirs.framework / ".west" / "config").touch()
+    (dirs.framework / ".ready").touch()
+    (dirs.framework / ".west_projects").write_text(
+        "\n".join(sorted(NRF_CONNECT_SDK.required)), encoding="utf-8"
+    )
+    (dirs.toolchain / ".ready").touch()
+
+
 def _mark_venv_ready(python_env: Path) -> None:
     """Write the venv sentinel with the current requirements hash and a
     present interpreter so the rebuild gate passes."""
@@ -151,10 +174,7 @@ class TestCheckAndInstall:
         mock_nrf52_ops: SimpleNamespace,
     ) -> None:
         """All three sentinels present → nothing downloaded or compiled."""
-        _mark_venv_ready(nrf52_dirs.python_env)
-        (nrf52_dirs.python_env / ".zephyr_reqs_ready").touch()
-        (nrf52_dirs.framework / ".ready").touch()
-        (nrf52_dirs.toolchain / ".ready").touch()
+        _mark_installed(nrf52_dirs)
 
         check_and_install()
 
@@ -189,8 +209,14 @@ class TestCheckAndInstall:
         check_and_install()
 
         mock_nrf52_ops.create_venv.assert_called_once()
-        # pip install requirements, west init, west update, pip install zephyr reqs
-        assert mock_nrf52_ops.run_command_ok.call_count == 4
+        assert _subcommands(mock_nrf52_ops.run_command_ok) == [
+            "install",  # requirements
+            "init",
+            "config",
+            "update",
+            "list",
+            "install",  # zephyr requirements
+        ]
         # minimal SDK + per-arch toolchain
         assert mock_nrf52_ops.download_from_mirrors.call_count == 2
         assert mock_nrf52_ops.archive_extract_all.call_count == 2
@@ -210,8 +236,13 @@ class TestCheckAndInstall:
         check_and_install()
 
         mock_nrf52_ops.create_venv.assert_not_called()
-        # west init, west update, pip install zephyr reqs
-        assert mock_nrf52_ops.run_command_ok.call_count == 3
+        assert _subcommands(mock_nrf52_ops.run_command_ok) == [
+            "init",
+            "config",
+            "update",
+            "list",
+            "install",
+        ]
         # minimal SDK + per-arch toolchain
         assert mock_nrf52_ops.download_from_mirrors.call_count == 2
 
@@ -223,7 +254,12 @@ class TestCheckAndInstall:
         """Venv and framework ready → only toolchain downloaded and extracted."""
         _mark_venv_ready(nrf52_dirs.python_env)
         (nrf52_dirs.python_env / ".zephyr_reqs_ready").touch()
+        (nrf52_dirs.framework / ".west").mkdir()
+        (nrf52_dirs.framework / ".west" / "config").touch()
         (nrf52_dirs.framework / ".ready").touch()
+        (nrf52_dirs.framework / ".west_projects").write_text(
+            "\n".join(sorted(NRF_CONNECT_SDK.required)), encoding="utf-8"
+        )
 
         check_and_install()
 
@@ -233,23 +269,22 @@ class TestCheckAndInstall:
         assert mock_nrf52_ops.download_from_mirrors.call_count == 2
         assert mock_nrf52_ops.archive_extract_all.call_count == 2
 
-    def test_framework_clone_is_shallow(
+    def test_missing_west_config_installs_the_sdk_again(
         self,
         nrf52_dirs: SimpleNamespace,
         mock_nrf52_ops: SimpleNamespace,
     ) -> None:
-        """Both the manifest repository and every project are fetched at depth 1."""
-        _mark_venv_ready(nrf52_dirs.python_env)
+        """West can't run in a workspace without its config."""
+        _mark_installed(nrf52_dirs)
+        (nrf52_dirs.framework / ".west" / "config").unlink()
 
         check_and_install()
 
-        init_cmd, update_cmd = (
-            call.args[0] for call in mock_nrf52_ops.run_command_ok.call_args_list[:2]
-        )
-        assert "init" in init_cmd
-        assert "-o=--depth=1" in init_cmd
-        assert "update" in update_cmd
-        assert "--fetch-opt=--depth=1" in update_cmd
+        assert _subcommands(mock_nrf52_ops.run_command_ok)[:3] == [
+            "init",
+            "config",
+            "update",
+        ]
 
     def test_requirements_install_failure_raises(
         self,
@@ -262,42 +297,165 @@ class TestCheckAndInstall:
         with pytest.raises(EsphomeError, match="Install requirements"):
             check_and_install()
 
-    def test_framework_init_failure_raises(
+    def test_fresh_install_fetches_only_default_projects(
         self,
         nrf52_dirs: SimpleNamespace,
         mock_nrf52_ops: SimpleNamespace,
     ) -> None:
-        """Failing west init raises EsphomeError."""
+        """A fresh clone leaves every west project out except the required ones."""
         _mark_venv_ready(nrf52_dirs.python_env)
-        mock_nrf52_ops.run_command_ok.return_value = False
 
-        with pytest.raises(EsphomeError, match="Can't initialize"):
-            check_and_install()
+        check_and_install()
 
-    def test_framework_update_failure_raises(
+        assert _project_filter(mock_nrf52_ops.run_command_ok) == (
+            "-.*,+cmsis,+hal_nordic,+nrfxlib,+zephyr"
+        )
+        stamp = nrf52_dirs.framework / ".west_projects"
+        assert stamp.read_text(encoding="utf-8").split() == sorted(
+            NRF_CONNECT_SDK.required
+        )
+
+    def test_included_project_joins_the_filter(
         self,
         nrf52_dirs: SimpleNamespace,
         mock_nrf52_ops: SimpleNamespace,
     ) -> None:
-        """Failing west update raises EsphomeError."""
+        """A project a component includes is fetched with the required ones."""
         _mark_venv_ready(nrf52_dirs.python_env)
-        # init succeeds, update fails
-        mock_nrf52_ops.run_command_ok.side_effect = [True, False]
+        include_west_project("oberon-psa-crypto")
 
-        with pytest.raises(EsphomeError, match="Can't update"):
+        check_and_install()
+
+        assert "+oberon-psa-crypto" in _project_filter(
+            mock_nrf52_ops.run_command_ok
+        ).split(",")
+
+    def test_installed_sdk_fetches_a_newly_needed_project(
+        self,
+        nrf52_dirs: SimpleNamespace,
+        mock_nrf52_ops: SimpleNamespace,
+    ) -> None:
+        """A finished install gains a project another config left out, keeping
+        what it already has."""
+        _mark_installed(nrf52_dirs)
+        (nrf52_dirs.framework / ".west_projects").write_text(
+            "cmsis\nhal_nordic\nnrfxlib\ntinycrypt\nzephyr", encoding="utf-8"
+        )
+        # segger comes in through the zephyr import, as debug: adds it
+        include_west_project("segger")
+
+        check_and_install()
+
+        # The names are checked before anything is fetched
+        assert _subcommands(mock_nrf52_ops.run_command_ok) == [
+            "list",
+            "config",
+            "update",
+        ]
+        wanted = "-.*,+cmsis,+hal_nordic,+nrfxlib,+segger,+tinycrypt,+zephyr"
+        assert _project_filter(mock_nrf52_ops.run_command_ok) == wanted
+        update = mock_nrf52_ops.run_command_ok.call_args_list[2].args[0]
+        # No names: west refuses to update by name a project from a manifest import
+        assert update[update.index("update") :] == [
+            "update",
+            "--narrow",
+            "--fetch-opt=--depth=1",
+        ]
+        mock_nrf52_ops.rmdir.assert_not_called()
+
+    def test_sysbuild_fetches_mcuboot(
+        self,
+        nrf52_dirs: SimpleNamespace,
+        mock_nrf52_ops: SimpleNamespace,
+    ) -> None:
+        """Sysbuild always builds the MCUboot image, so it needs the project."""
+        _mark_venv_ready(nrf52_dirs.python_env)
+        CORE.data[KEY_ZEPHYR] = {KEY_SYSBUILD: True}
+
+        check_and_install()
+
+        assert "+mcuboot" in _project_filter(mock_nrf52_ops.run_command_ok).split(",")
+
+    @pytest.mark.parametrize(
+        ("sdk_version", "has_cmsis_6"),
+        [("2.9.2", False), ("3.1.0", True), ("3.2.0", True)],
+    )
+    def test_sdk_3_1_and_later_want_cmsis_6(
+        self, setup_core: Path, sdk_version: str, has_cmsis_6: bool
+    ) -> None:
+        """Zephyr 4.1 moved the Cortex-M core headers to the cmsis_6 module."""
+        CORE.data[KEY_CORE] = {KEY_FRAMEWORK_VERSION: Version.parse(sdk_version)}
+
+        assert ("cmsis_6" in wanted_west_projects()) is has_cmsis_6
+
+    def test_install_waits_for_another_build_holding_the_lock(
+        self,
+        nrf52_dirs: SimpleNamespace,
+        mock_nrf52_ops: SimpleNamespace,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        """A held lock is waited on, never mistaken for a filesystem that
+        cannot lock (filelock's Timeout is an OSError as well)."""
+        from filelock import Timeout
+
+        _mark_installed(nrf52_dirs)
+
+        with (
+            caplog.at_level("INFO"),
+            patch("filelock.FileLock") as file_lock,
+        ):
+            file_lock.return_value.acquire.side_effect = [Timeout("install.lock"), None]
             check_and_install()
+
+        assert file_lock.return_value.acquire.call_count == 2
+        assert "Waiting for another build" in caplog.text
+        assert "continuing without a lock" not in caplog.text
+
+    def test_install_lock_is_per_sdk_version(
+        self,
+        nrf52_dirs: SimpleNamespace,
+        mock_nrf52_ops: SimpleNamespace,
+    ) -> None:
+        """Installs of different SDK versions do not wait on each other; the
+        toolchain they share is only locked while it is missing."""
+        _mark_installed(nrf52_dirs)
+
+        with patch("filelock.FileLock") as file_lock:
+            check_and_install()
+
+        lock_files = [Path(c.args[0]).name for c in file_lock.call_args_list]
+        assert lock_files == [f"sdk-v{_TEST_SDK_VERSION}.lock"]
+
+    def test_install_runs_unlocked_where_the_filesystem_cannot_lock(
+        self,
+        nrf52_dirs: SimpleNamespace,
+        mock_nrf52_ops: SimpleNamespace,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        """No soft-lock fallback: its marker outlives a killed build and would
+        hang every later one, so the install goes ahead without a lock."""
+        _mark_installed(nrf52_dirs)
+
+        with patch("filelock.FileLock") as file_lock:
+            file_lock.return_value.acquire.side_effect = OSError(
+                errno.ENOSYS, "Function not implemented"
+            )
+            check_and_install()
+
+        assert file_lock.call_args.kwargs == {"fallback_to_soft": False}
+        assert "continuing without a lock" in caplog.text
 
     def test_toolchain_download_passes_platform_substitutions(
         self,
         nrf52_dirs: SimpleNamespace,
         mock_nrf52_ops: SimpleNamespace,
     ) -> None:
-        """download_from_mirrors receives VERSION + platform triple from _get_toolchain_platform_info."""
+        """download_from_mirrors receives VERSION + platform triple from get_sdk_host_info."""
         _mark_venv_ready(nrf52_dirs.python_env)
         (nrf52_dirs.framework / ".ready").touch()
 
         with patch(
-            "esphome.components.nrf52.framework._get_toolchain_platform_info",
+            "esphome.components.zephyr.sdk_install.get_sdk_host_info",
             return_value=("linux", "x86_64", "tar.xz"),
         ):
             check_and_install()
@@ -308,6 +466,63 @@ class TestCheckAndInstall:
         assert substitutions["sysname"] == "linux"
         assert substitutions["machine"] == "x86_64"
         assert substitutions["extension"] == "tar.xz"
+
+    def test_toolchain_download_uses_gnu_url_for_sdk_3_4_0(
+        self,
+        tmp_path: Path,
+        mock_nrf52_ops: SimpleNamespace,
+    ) -> None:
+        """For nRF Connect SDK >= 3.4.0 the toolchain archive name includes 'toolchain_gnu_'."""
+        CORE.data[KEY_CORE] = {KEY_FRAMEWORK_VERSION: Version.parse("3.4.0")}
+        sdk_version = "3.4.0"
+        tools = get_sdk_nrf_tools_path()
+        python_env = tools / "penvs" / f"v{sdk_version}"
+        framework = tools / "frameworks" / f"v{sdk_version}"
+        toolchain_dir = tools / "toolchains" / "1.0.1"
+        for d in (python_env, framework, toolchain_dir):
+            d.mkdir(parents=True, exist_ok=True)
+        (framework / "zephyr" / "scripts").mkdir(parents=True, exist_ok=True)
+        (framework / "zephyr" / "scripts" / "requirements.txt").touch()
+        _mark_venv_ready(python_env)
+        (framework / ".ready").touch()
+
+        check_and_install()
+
+        # Two download calls: minimal SDK first, toolchain second
+        toolchain_call = mock_nrf52_ops.download_from_mirrors.call_args_list[1]
+        mirrors = toolchain_call.args[0]
+        assert all("toolchain_gnu_" in m for m in mirrors)
+
+    def test_toolchain_extracts_under_gnu_for_sdk_3_4_0(
+        self,
+        tmp_path: Path,
+        mock_nrf52_ops: SimpleNamespace,
+    ) -> None:
+        """SDK 1.0+ toolchain archive must land in gnu/arm-zephyr-eabi/.
+
+        Zephyr-sdkConfig.cmake validates the toolchain at gnu/arm-zephyr-eabi/
+        in SDK 1.0+; if the archive is extracted to arm-zephyr-eabi/ instead,
+        cmake reports the package as not found.
+        """
+        CORE.data[KEY_CORE] = {KEY_FRAMEWORK_VERSION: Version.parse("3.4.0")}
+        sdk_version = "3.4.0"
+        tools = get_sdk_nrf_tools_path()
+        python_env = tools / "penvs" / f"v{sdk_version}"
+        framework = tools / "frameworks" / f"v{sdk_version}"
+        toolchain_dir = tools / "toolchains" / "1.0.1"
+        for d in (python_env, framework, toolchain_dir):
+            d.mkdir(parents=True, exist_ok=True)
+        (framework / "zephyr" / "scripts").mkdir(parents=True, exist_ok=True)
+        (framework / "zephyr" / "scripts" / "requirements.txt").touch()
+        _mark_venv_ready(python_env)
+        (framework / ".ready").touch()
+
+        check_and_install()
+
+        # Two extract calls: minimal SDK first (to toolchain root), toolchain second
+        extract_calls = mock_nrf52_ops.archive_extract_all.call_args_list
+        _, toolchain_extract_dir = extract_calls[1].args[:2]
+        assert toolchain_extract_dir == toolchain_dir / "gnu" / "arm-zephyr-eabi"
 
 
 # ---------------------------------------------------------------------------
@@ -521,8 +736,9 @@ def test_get_build_env(
     containerized non-root builds and was removed.
     """
     monkeypatch.setenv("SOME_PREEXISTING_VAR", "kept")
+    monkeypatch.delenv("CCACHE_DISABLE", raising=False)
 
-    env = get_build_env()
+    env = get_build_env(None)
 
     tools = get_sdk_nrf_tools_path()
     venv_bin_dir = get_python_env_executable_path(
@@ -539,6 +755,153 @@ def test_get_build_env(
     assert "Zephyr-sdk_DIR" not in env
     # The rest of the process environment is inherited
     assert env["SOME_PREEXISTING_VAR"] == "kept"
+    # No managed settings without a resolved binary; the self-enabled
+    # Zephyr ccache must not cache
+    assert "CCACHE_DIR" not in env or "CCACHE_DIR" in os.environ
+    assert env["CCACHE_DISABLE"] == "1"
+
+
+def test_get_build_env_with_ccache(
+    nrf52_dirs: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A resolved ccache brings the shared managed settings."""
+    for key in (
+        "CCACHE_DIR",
+        "CCACHE_DEPEND",
+        "CCACHE_NOHASHDIR",
+        "CCACHE_BASEDIR",
+        "CCACHE_DISABLE",
+    ):
+        monkeypatch.delenv(key, raising=False)
+    CORE.build_path = tmp_path / "build"
+    env = get_build_env("/usr/bin/ccache")
+    assert env["CCACHE_DIR"] == str(get_sdk_nrf_tools_path() / "ccache")
+    assert env["CCACHE_DEPEND"] == "1"
+    assert env["CCACHE_BASEDIR"] == str((tmp_path / "build").resolve())
+    assert "CCACHE_DISABLE" not in env
+    # Only the per build map entry leaves the hash; user maps stay in
+    assert env["CCACHE_IGNOREOPTIONS"] == (
+        f"-fmacro-prefix-map={(tmp_path / 'build' / 'zephyr').as_posix()}"
+        "=CMAKE_SOURCE_DIR"
+    )
+
+
+def test_get_build_env_skips_the_map_entry_on_whitespace(
+    nrf52_dirs: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The ignore list splits on spaces; a spaced path cannot be
+    expressed, so the entry is left hashed rather than emitted broken."""
+    monkeypatch.delenv("CCACHE_IGNOREOPTIONS", raising=False)
+    CORE.build_path = tmp_path / "with space" / "build"
+    env = get_build_env("/usr/bin/ccache")
+    assert "CCACHE_IGNOREOPTIONS" not in env
+
+
+def test_get_build_env_sdk_3_4_0_uses_toolchain_root(
+    setup_core: Path,
+) -> None:
+    """For NCS >= 3.4.0, ZEPHYR_SDK_INSTALL_DIR still points at the toolchain root."""
+    CORE.data[KEY_CORE] = {KEY_FRAMEWORK_VERSION: Version.parse("3.4.0")}
+
+    env = get_build_env(None)
+
+    tools = get_sdk_nrf_tools_path()
+    assert env["ZEPHYR_SDK_INSTALL_DIR"] == str(tools / "toolchains" / "1.0.1")
+    assert "Zephyr-sdk_DIR" not in env
+
+
+def test_install_toolchain_keeps_other_live_toolchain_leftovers(
+    setup_core: Path,
+) -> None:
+    """Pruning must not delete a partial download of the other toolchain in use."""
+    CORE.data[KEY_CORE] = {KEY_FRAMEWORK_VERSION: Version.parse("3.4.0")}
+    toolchains = get_sdk_nrf_tools_path() / "toolchains"
+    toolchains.mkdir(parents=True)
+    own = toolchains / "1.0.1.toolchain.archive.part"
+    other = toolchains / f"{TOOLCHAIN_VERSION}.toolchain.archive.part"
+    retired = toolchains / "0.16.8.toolchain.archive.part"
+    for leftover in (own, other, retired):
+        leftover.write_text("")
+
+    with patch(
+        "esphome.components.zephyr.sdk_install.download_and_extract",
+        side_effect=lambda *args, **kwargs: args[3].mkdir(parents=True),
+    ):
+        _install_toolchain()
+
+    assert not own.exists()
+    assert other.exists()
+    assert not retired.exists()
+    assert (toolchains / "1.0.1" / ".ready").exists()
+
+
+@pytest.mark.parametrize(
+    ("ncs", "sdk", "toolchain_url", "toolchain_dir"),
+    [
+        (
+            "3.3.0",
+            "0.17.4",
+            "toolchain_linux-x86_64_arm-zephyr-eabi.tar.xz",
+            ("arm-zephyr-eabi",),
+        ),
+        (
+            "3.4.0",
+            "1.0.1",
+            "toolchain_gnu_linux-x86_64_arm-zephyr-eabi.tar.xz",
+            ("gnu", "arm-zephyr-eabi"),
+        ),
+    ],
+)
+def test_install_toolchain_downloads_the_arm_toolchain(
+    setup_core: Path,
+    ncs: str,
+    sdk: str,
+    toolchain_url: str,
+    toolchain_dir: tuple[str, ...],
+) -> None:
+    """The exact archives nrf52 installs, and where they are extracted."""
+    CORE.data[KEY_CORE] = {KEY_FRAMEWORK_VERSION: Version.parse(ncs)}
+    toolchains = get_sdk_nrf_tools_path() / "toolchains"
+    base = f"https://github.com/zephyrproject-rtos/sdk-ng/releases/download/v{sdk}/"
+    downloads: list[tuple[list[str], Path, Path]] = []
+
+    def _download(
+        mirrors: list[str],
+        substitutions: dict[str, str],
+        archive: Path,
+        extract_dir: Path,
+        **kwargs: Any,
+    ) -> None:
+        downloads.append(
+            ([m.format(**substitutions) for m in mirrors], archive, extract_dir)
+        )
+        extract_dir.mkdir(parents=True, exist_ok=True)
+
+    with (
+        patch(
+            "esphome.components.zephyr.sdk_install.download_and_extract",
+            side_effect=_download,
+        ),
+        patch(
+            "esphome.components.zephyr.sdk_install.get_sdk_host_info",
+            return_value=("linux", "x86_64", "tar.xz"),
+        ),
+    ):
+        _install_toolchain()
+
+    assert downloads == [
+        (
+            [f"{base}zephyr-sdk-{sdk}_linux-x86_64_minimal.tar.xz"],
+            toolchains / f"{sdk}.minimal.archive",
+            toolchains / sdk,
+        ),
+        (
+            [f"{base}{toolchain_url}"],
+            toolchains / f"{sdk}.toolchain.archive",
+            toolchains.joinpath(sdk, *toolchain_dir),
+        ),
+    ]
+    assert (toolchains / sdk / ".ready").exists()
 
 
 # ---------------------------------------------------------------------------
@@ -582,51 +945,111 @@ def testget_tools_path_default_is_global_cache(
     assert get_sdk_nrf_tools_path() == expected
 
 
-def test_needs_venv_rebuild_gates(tmp_path: Path) -> None:
-    """The shared penv gate rebuilds on any missing or stale piece."""
-    penv = tmp_path / "penv"
-    penv.mkdir()
-    python = penv / "python"
-    sentinel = penv / ".ready"
-    good_hash = "abc123"
-
-    # Nothing in place yet
-    assert _needs_venv_rebuild(python, sentinel, good_hash)
-
-    python.write_text("")
-    # Interpreter present but no sentinel
-    assert _needs_venv_rebuild(python, sentinel, good_hash)
-
-    sentinel.write_text(good_hash, encoding="utf-8")
-    # Everything in place
-    assert not _needs_venv_rebuild(python, sentinel, good_hash)
-
-    # Stale requirements hash
-    assert _needs_venv_rebuild(python, sentinel, "otherhash")
-
-
-@pytest.mark.skipif(
-    sys.platform == "win32", reason="symlink creation needs privileges on Windows"
-)
-def test_needs_venv_rebuild_on_dangling_interpreter_symlink(tmp_path: Path) -> None:
-    """A cached venv restored after a host interpreter upgrade has a
-    bin/python symlink whose target is gone; the valid sentinel must not
-    mask it."""
-    penv = tmp_path / "penv"
-    penv.mkdir()
-    python = penv / "python"
-    sentinel = penv / ".ready"
-    sentinel.write_text("abc123", encoding="utf-8")
-    python.symlink_to(tmp_path / "hostedtoolcache" / "3.12.14" / "python3")
-    assert python.is_symlink()
-    assert not python.exists()
-
-    assert _needs_venv_rebuild(python, sentinel, "abc123")
-
-
 def test_resolve_toolchain_rejects_unsupported() -> None:
     """A --toolchain nRF52 cannot serve fails instead of degrading silently."""
 
     CORE.toolchain = Toolchain.ARDUINO
     with pytest.raises(cv.Invalid, match="Unsupported toolchain 'arduino'"):
         _resolve_toolchain({})
+
+
+PYOCD_NRF54LM20A_BEFORE = """\
+from ..family.target_nRF54L import NRF54L
+
+FLASH_ALGO = {
+    'load_address' : 0x20000000,
+    'instructions': [
+    0xe7fdbe00,
+    0x68134a02, 0xd1fc2b01, 0x46c04770, 0x5004e400, 0x47702000, 0x47702000, 0x2501b570, 0x60254c05,
+    ],
+    'page_size' : 0x4,
+    'sector_sizes': (
+        (0x0, 0x1fd000),
+        (0xffd000, 0x1000),
+    )
+}
+
+class NRF54LM20A(NRF54L):
+    pass
+"""
+
+
+def test_patch_pyocd_nrf54lm20a_flash_algo(tmp_path: Path) -> None:
+    """PyOCD's faulting nRF54LM20A flash algorithm is replaced by the fixed one."""
+    target = (
+        framework._get_penv_site_packages(tmp_path)
+        / "pyocd"
+        / "target"
+        / "builtin"
+        / "target_nRF54LM20A.py"
+    )
+    target.parent.mkdir(parents=True)
+    target.write_text(PYOCD_NRF54LM20A_BEFORE)
+    framework._patch_pyocd_nrf54lm20a_flash_algo(tmp_path)
+    patched = target.read_text()
+    assert framework._PYOCD_NRF54LM20A_FLASH_ALGO in patched
+    assert "0x68134a02" not in patched
+    assert patched.startswith("from ..family.target_nRF54L import NRF54L\n\n")
+    assert patched.endswith("\nclass NRF54LM20A(NRF54L):\n    pass\n")
+    framework._patch_pyocd_nrf54lm20a_flash_algo(tmp_path)  # idempotent
+    assert target.read_text() == patched
+    framework._patch_pyocd_nrf54lm20a_flash_algo(tmp_path / "absent")  # tolerant
+
+
+def test_unpatched_pyocd_nrf54lm20a_target(tmp_path: Path) -> None:
+    """The upload error names pyOCD's target file until the fix is in it."""
+    target = framework._pyocd_nrf54lm20a_target(tmp_path)
+    with (
+        patch.object(framework, "_get_version_str", return_value="v3.4.0"),
+        patch.object(framework, "_get_python_env_path", return_value=tmp_path),
+    ):
+        assert framework.unpatched_pyocd_nrf54lm20a_target() is None  # absent
+        target.parent.mkdir(parents=True)
+        target.write_text(PYOCD_NRF54LM20A_BEFORE)
+        assert framework.unpatched_pyocd_nrf54lm20a_target() == target
+        framework._patch_pyocd_nrf54lm20a_flash_algo(tmp_path)
+        assert framework.unpatched_pyocd_nrf54lm20a_target() is None
+
+
+def test_patch_pyocd_nrf54lm20a_leaves_another_algorithm_alone(tmp_path: Path) -> None:
+    """A newer pyOCD's algorithm, without the faulting instructions, is not replaced."""
+    target = framework._pyocd_nrf54lm20a_target(tmp_path)
+    target.parent.mkdir(parents=True)
+    newer = PYOCD_NRF54LM20A_BEFORE.replace("0x68134a02", "0x12345678")
+    target.write_text(newer)
+    framework._patch_pyocd_nrf54lm20a_flash_algo(tmp_path)
+    assert target.read_text() == newer
+    with (
+        patch.object(framework, "_get_version_str", return_value="v3.4.0"),
+        patch.object(framework, "_get_python_env_path", return_value=tmp_path),
+    ):
+        assert framework.unpatched_pyocd_nrf54lm20a_target() is None
+
+
+def test_patch_pyocd_nrf54lm20a_warns_on_an_unknown_layout(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The faulting algorithm in a layout the patch cannot find is left as it is."""
+    target = framework._pyocd_nrf54lm20a_target(tmp_path)
+    target.parent.mkdir(parents=True)
+    indented = PYOCD_NRF54LM20A_BEFORE.replace("FLASH_ALGO = {", "  FLASH_ALGO = {")
+    target.write_text(indented)
+    framework._patch_pyocd_nrf54lm20a_flash_algo(tmp_path)
+    assert target.read_text() == indented
+    assert "Could not patch pyOCD's nRF54LM20A flash algorithm" in caplog.text
+
+
+def test_pyocd_target_found_in_an_env_of_another_python_version(
+    tmp_path: Path,
+) -> None:
+    """An SDK env kept across a Python upgrade still has its packages under its own version."""
+    builtin = tmp_path / "lib" / "python3.9" / "site-packages" / "pyocd" / "target"
+    (builtin / "builtin").mkdir(parents=True)
+    (builtin / "builtin" / "target_nRF54L15.py").write_text("")
+    with (
+        patch.object(framework.sys, "version_info", SimpleNamespace(major=3, minor=99)),
+        patch.object(framework, "_get_version_str", return_value="v3.4.0"),
+        patch.object(framework, "_get_python_env_path", return_value=tmp_path),
+    ):
+        assert framework.pyocd_has_builtin_target("target_nRF54L15.py")
+        assert not framework.pyocd_has_builtin_target("target_nRF54LM20A.py")

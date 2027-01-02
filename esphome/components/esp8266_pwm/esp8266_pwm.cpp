@@ -4,13 +4,12 @@
 #include "esphome/core/defines.h"
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
-#include "esphome/core/macros.h"
 
 #include <core_esp8266_waveform.h>
 
 namespace esphome::esp8266_pwm {
 
-static const char *const TAG = "esp8266_pwm";
+ESPHOME_LOG_TAG(TAG, "esp8266_pwm");
 
 void ESP8266PWM::setup() {
   this->pin_->setup();

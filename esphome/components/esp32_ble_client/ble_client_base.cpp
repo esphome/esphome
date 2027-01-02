@@ -5,13 +5,14 @@
 
 #ifdef USE_ESP32
 
+#include <esp_err.h>
 #include <esp_gap_ble_api.h>
 #include <esp_gatt_defs.h>
 #include <esp_gattc_api.h>
 
 namespace esphome::esp32_ble_client {
 
-static const char *const TAG = "esp32_ble_client";
+ESPHOME_LOG_TAG(TAG, "esp32_ble_client");
 
 // Connection parameters are shared with the other GATT client backends
 // (ble_device_base/ble_client_state.h) so the platforms cannot drift.
@@ -42,7 +43,7 @@ void BLEClientBase::set_state(espbt::ClientState st) {
 
 void BLEClientBase::loop() {
   if (!esp32_ble::global_ble->is_active()) {
-    this->set_state(espbt::ClientState::INIT);
+    // ble_before_disabled_event_handler() resets the client.
     return;
   }
   if (this->state() == espbt::ClientState::INIT) {
@@ -72,6 +73,21 @@ void BLEClientBase::loop() {
 
 float BLEClientBase::get_setup_priority() const { return setup_priority::AFTER_BLUETOOTH; }
 
+void BLEClientBase::ble_before_disabled_event_handler() {
+  auto st = this->state();
+  if (st != espbt::ClientState::IDLE && st != espbt::ClientState::INIT) {
+    // No CLOSE_EVT will come: free the services and settle the link.
+    this->release_services();
+    this->set_idle_();
+    this->on_disconnect_complete(ESP_GATT_CONN_TERMINATE_LOCAL_HOST);
+  }
+  // The interface belongs to the torn-down stack.
+  this->gattc_if_ = ESP_GATT_IF_NONE;
+  this->set_state(espbt::ClientState::INIT);
+  // An idle client runs no loop; the INIT branch must run to register again.
+  this->enable_loop();
+}
+
 void BLEClientBase::dump_config() {
   ESP_LOGCONFIG(TAG,
                 "  Address: %s\n"
@@ -87,11 +103,17 @@ void BLEClientBase::dump_config() {
 
 #ifdef USE_ESP32_BLE_DEVICE
 bool BLEClientBase::parse_device(const espbt::ESPBTDevice &device) {
-  if (!this->auto_connect_)
-    return false;
   if (this->address_ == 0 || device.address_uint64() != this->address_)
     return false;
+  // Kept without auto_connect too: a later connect() needs it to reach a device with a random address
+  this->remote_addr_type_ = device.get_address_type();
+  if (!this->auto_connect_)
+    return false;
   if (this->state() != espbt::ClientState::IDLE)
+    return false;
+  // Not registered on this stack yet; promoting now would stop the scan for a
+  // connect that connect() rejects anyway.
+  if (this->gattc_if_ == ESP_GATT_IF_NONE)
     return false;
 
   this->log_event_("Found device");
@@ -100,7 +122,6 @@ bool BLEClientBase::parse_device(const espbt::ESPBTDevice &device) {
 
   this->set_state(espbt::ClientState::DISCOVERED);
   this->set_address(device.address_uint64());
-  this->remote_addr_type_ = device.get_address_type();
   return true;
 }
 #endif
@@ -117,11 +138,21 @@ void BLEClientBase::connect() {
              this->connection_index_, this->address_str_);
     return;
   }
+  if (this->gattc_if_ == ESP_GATT_IF_NONE) {
+    // Bluedroid drops an open on an unknown interface without any event.
+    this->log_warning_("Connect rejected, GATT app not registered");
+    // INIT stays so loop() still registers; only a promoted client goes back.
+    if (this->state() == espbt::ClientState::DISCOVERED) {
+      this->set_state(espbt::ClientState::IDLE);
+    }
+    return;
+  }
   ESP_LOGI(TAG, "[%d] [%s] 0x%02x Connecting", this->connection_index_, this->address_str_, this->remote_addr_type_);
-  this->paired_ = false;
   // A registration whose event never arrived must not block this connection's release.
   this->services_released_ = false;
   this->pending_notify_regs_ = 0;
+  // A CONNECT_EVT seen while idle can leave the id of a link this attempt does not own.
+  this->conn_id_ = UNSET_CONN_ID;
   // Enable loop for state processing
   this->enable_loop();
   // Immediately transition to CONNECTING to prevent duplicate connection attempts
@@ -140,6 +171,15 @@ void BLEClientBase::connect() {
   // Open the connection
   auto ret = esp_ble_gattc_open(this->gattc_if_, this->remote_bda_, this->remote_addr_type_, true);
   this->handle_connection_result_(ret);
+}
+
+void BLEClientBase::request_connect() {
+  if (this->state() == espbt::ClientState::IDLE && this->gattc_if_ != ESP_GATT_IF_NONE) {
+    this->set_state(espbt::ClientState::DISCOVERED);
+  } else if (this->state() != espbt::ClientState::DISCOVERED) {
+    // Logs why it cannot start.
+    this->connect();
+  }
 }
 
 esp_err_t BLEClientBase::pair() { return esp_ble_set_encryption(this->remote_bda_, ESP_BLE_SEC_ENCRYPT); }
@@ -170,17 +210,8 @@ void BLEClientBase::unconditional_disconnect() {
     this->log_error_("conn id unset, cannot disconnect");
     return;
   }
-  auto err = esp_ble_gattc_close(this->gattc_if_, this->conn_id_);
-  if (err != ESP_OK) {
-    //
-    // This is a fatal error, but we can't do anything about it
-    // and it likely means the BLE stack is in a bad state.
-    //
-    // In the future we might consider App.reboot() here since
-    // the BLE stack is in an indeterminate state.
-    //
-    this->log_gattc_warning_("esp_ble_gattc_close", err);
-  }
+  // Fatal if it fails: the BLE stack is likely in a bad state. In the future we might consider App.reboot() here.
+  this->check_err(esp_ble_gattc_close(this->gattc_if_, this->conn_id_), "esp_ble_gattc_close");
 
   if (this->state() == espbt::ClientState::DISCOVERED) {
     this->set_address(0);
@@ -199,7 +230,10 @@ void BLEClientBase::release_services() {
 #ifndef CONFIG_BT_GATTC_CACHE_NVS_FLASH
   // Only the cache clean makes the stack's database unsafe to walk.
   this->services_released_ = true;
-  esp_ble_gattc_cache_clean(this->remote_bda_);
+  // A stack on its way down frees its own cache.
+  if (esp32_ble::global_ble->is_active()) {
+    this->check_err(esp_ble_gattc_cache_clean(this->remote_bda_), "esp_ble_gattc_cache_clean");
+  }
 #endif
 }
 
@@ -215,6 +249,21 @@ esp_err_t BLEClientBase::register_for_notify(uint16_t char_handle) {
   }
   this->pending_notify_regs_++;
   return err;
+}
+
+bool BLEClientBase::write_char(uint16_t handle, const uint8_t *data, uint16_t len, esp_gatt_write_type_t write_type) {
+  // Handle 0 is a failed lookup; the stack would accept it and fail later without a warning.
+  esp_err_t err = ESP_ERR_INVALID_ARG;
+  if (handle != 0) {
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-const-cast) the IDF API takes a mutable buffer it only reads
+    err = esp_ble_gattc_write_char(this->gattc_if_, this->conn_id_, handle, len, const_cast<uint8_t *>(data),
+                                   write_type, ESP_GATT_AUTH_REQ_NONE);
+  }
+  if (err == ESP_OK)
+    return true;
+  ESP_LOGW(TAG, "[%d] [%s] Write to handle 0x%04x failed, status=%d", this->connection_index_, this->address_str_,
+           handle, err);
+  return false;
 }
 
 void BLEClientBase::log_event_(const char *name) {
@@ -237,8 +286,12 @@ void BLEClientBase::log_gattc_warning_(const char *operation, esp_gatt_status_t 
   ESP_LOGW(TAG, "[%d] [%s] %s error, status=%d", this->connection_index_, this->address_str_, operation, status);
 }
 
-void BLEClientBase::log_gattc_warning_(const char *operation, esp_err_t err) {
-  ESP_LOGW(TAG, "[%d] [%s] %s error, status=%d", this->connection_index_, this->address_str_, operation, err);
+bool BLEClientBase::check_err(esp_err_t err, const char *operation) {
+  if (err == ESP_OK)
+    return true;
+  ESP_LOGW(TAG, "[%d] [%s] %s failed: %s", this->connection_index_, this->address_str_, operation,
+           esp_err_to_name(err));
+  return false;
 }
 
 void BLEClientBase::log_connection_params_(const char *param_type) {
@@ -246,8 +299,7 @@ void BLEClientBase::log_connection_params_(const char *param_type) {
 }
 
 void BLEClientBase::handle_connection_result_(esp_err_t ret) {
-  if (ret) {
-    this->log_gattc_warning_("esp_ble_gattc_open", ret);
+  if (!this->check_err(ret, "esp_ble_gattc_open")) {
     // Don't use set_idle_() here — CONNECT_EVT never fired so conn_id_ is still UNSET_CONN_ID.
     this->set_state(espbt::ClientState::IDLE);
   }
@@ -267,7 +319,7 @@ void BLEClientBase::log_warning_(const char *message) {
 
 esp_err_t BLEClientBase::update_conn_params_(uint16_t min_interval, uint16_t max_interval, uint16_t latency,
                                              uint16_t timeout, const char *param_type) {
-  esp_ble_conn_update_params_t conn_params = {{0}};
+  esp_ble_conn_update_params_t conn_params = {};
   memcpy(conn_params.bda, this->remote_bda_, sizeof(esp_bd_addr_t));
   conn_params.min_int = min_interval;
   conn_params.max_int = max_interval;
@@ -275,9 +327,7 @@ esp_err_t BLEClientBase::update_conn_params_(uint16_t min_interval, uint16_t max
   conn_params.timeout = timeout;
   this->log_connection_params_(param_type);
   esp_err_t err = esp_ble_gap_update_conn_params(&conn_params);
-  if (err != ESP_OK) {
-    this->log_gattc_warning_("esp_ble_gap_update_conn_params", err);
-  }
+  this->check_err(err, "esp_ble_gap_update_conn_params");
   return err;
 }
 
@@ -286,10 +336,8 @@ void BLEClientBase::set_conn_params_(uint16_t min_interval, uint16_t max_interva
   // Set preferred connection parameters before connecting
   // These will be used when establishing the connection
   this->log_connection_params_(param_type);
-  esp_err_t err = esp_ble_gap_set_prefer_conn_params(this->remote_bda_, min_interval, max_interval, latency, timeout);
-  if (err != ESP_OK) {
-    this->log_gattc_warning_("esp_ble_gap_set_prefer_conn_params", err);
-  }
+  this->check_err(esp_ble_gap_set_prefer_conn_params(this->remote_bda_, min_interval, max_interval, latency, timeout),
+                  "esp_ble_gap_set_prefer_conn_params");
 }
 
 bool BLEClientBase::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t esp_gattc_if,
@@ -319,7 +367,6 @@ bool BLEClientBase::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_
       if (!this->check_addr(param->open.remote_bda))
         return false;
       this->log_gattc_lifecycle_event_("OPEN");
-      // conn_id was already set in ESP_GATTC_CONNECT_EVT
       this->service_count_ = 0;
 
       // ESP-IDF's BLE stack may send ESP_GATTC_OPEN_EVT after esp_ble_gattc_open() returns an
@@ -332,9 +379,6 @@ bool BLEClientBase::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_
       }
 
       if (this->state() != espbt::ClientState::CONNECTING) {
-        // This should not happen but lets log it in case it does
-        // because it means we have a bad assumption about how the
-        // ESP BT stack works.
         ESP_LOGE(TAG, "[%d] [%s] ESP_GATTC_OPEN_EVT in %s state (status=%d)", this->connection_index_,
                  this->address_str_, espbt::client_state_to_string(this->state()), param->open.status);
       }
@@ -344,6 +388,8 @@ bool BLEClientBase::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_
         this->set_idle_();
         break;
       }
+      // An open on a link that is already up sends no CONNECT_EVT, so take the id here.
+      this->conn_id_ = param->open.conn_id;
       if (this->want_disconnect_) {
         // Disconnect was requested after connecting started,
         // but before the connection was established. Now that we have
@@ -364,7 +410,8 @@ bool BLEClientBase::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_
       // For V3_WITHOUT_CACHE, we already set fast params before connecting
       // No need to update them again here
       this->log_event_("Searching for services");
-      esp_ble_gattc_search_service(esp_gattc_if, param->open.conn_id, nullptr);
+      this->check_err(esp_ble_gattc_search_service(esp_gattc_if, param->open.conn_id, nullptr),
+                      "esp_ble_gattc_search_service");
       break;
     }
     case ESP_GATTC_CONNECT_EVT: {
@@ -372,14 +419,15 @@ bool BLEClientBase::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_
         return false;
       this->log_gattc_lifecycle_event_("CONNECT");
       this->conn_id_ = param->connect.conn_id;
+      // A new link starts unencrypted. Not cleared in connect(): an open on a link that is still up and
+      // encrypted sends no CONNECT_EVT, and pair() does nothing on it.
+      this->paired_ = false;
       // Start MTU negotiation immediately as recommended by ESP-IDF examples
       // (gatt_client, ble_throughput) which call esp_ble_gattc_send_mtu_req in
       // ESP_GATTC_CONNECT_EVT instead of waiting for ESP_GATTC_OPEN_EVT.
       // This saves ~3ms in the connection process.
-      auto ret = esp_ble_gattc_send_mtu_req(this->gattc_if_, param->connect.conn_id);
-      if (ret) {
-        this->log_gattc_warning_("esp_ble_gattc_send_mtu_req", ret);
-      }
+      this->check_err(esp_ble_gattc_send_mtu_req(this->gattc_if_, param->connect.conn_id),
+                      "esp_ble_gattc_send_mtu_req");
       break;
     }
     case ESP_GATTC_DISCONNECT_EVT: {
@@ -393,11 +441,10 @@ bool BLEClientBase::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_
         ESP_LOGD(TAG, "[%d] [%s] ESP_GATTC_DISCONNECT_EVT, reason 0x%02x", this->connection_index_, this->address_str_,
                  param->disconnect.reason);
       }
-      // For active disconnects (esp_ble_gattc_close), CLOSE_EVT arrives before
-      // DISCONNECT_EVT. If CLOSE_EVT already transitioned us to IDLE, don't go
-      // backwards to DISCONNECTING — the connection is already fully cleaned up.
-      if (this->state() == espbt::ClientState::IDLE) {
-        this->log_event_("DISCONNECT_EVT after CLOSE_EVT, already IDLE");
+      // IDLE: CLOSE_EVT (active close) already cleaned up. No conn_id: no CONNECT_EVT for this attempt yet,
+      // so the event is left over from the previous link or precedes a failed open that OPEN_EVT handles.
+      if (this->state() == espbt::ClientState::IDLE || this->conn_id_ == UNSET_CONN_ID) {
+        this->log_event_("DISCONNECT_EVT with no live link, ignoring");
         break;
       }
       // For passive disconnects (remote device disconnected or link lost),
@@ -551,9 +598,7 @@ bool BLEClientBase::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_
           esp_ble_gattc_write_char_descr(this->gattc_if_, this->conn_id_, desc_result.handle, sizeof(notify_en),
                                          (uint8_t *) &notify_en, ESP_GATT_WRITE_TYPE_RSP, ESP_GATT_AUTH_REQ_NONE);
       ESP_LOGV(TAG, "Wrote notify descriptor %d, properties=%d", notify_en, char_result.properties);
-      if (status) {
-        this->log_gattc_warning_("esp_ble_gattc_write_char_descr", status);
-      }
+      this->check_err(status, "esp_ble_gattc_write_char_descr");
       break;
     }
 
@@ -570,11 +615,6 @@ bool BLEClientBase::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_
   return true;
 }
 
-// clients can't call defer() directly since it's protected.
-void BLEClientBase::run_later(std::function<void()> &&f) {  // NOLINT
-  this->defer(std::move(f));
-}
-
 void BLEClientBase::gap_event_handler(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_param_t *param) {
   switch (event) {
     // This event is sent by the server when it requests security
@@ -582,7 +622,7 @@ void BLEClientBase::gap_event_handler(esp_gap_ble_cb_event_t event, esp_ble_gap_
       if (!this->check_addr(param->ble_security.auth_cmpl.bd_addr))
         return;
       ESP_LOGV(TAG, "[%d] [%s] ESP_GAP_BLE_SEC_REQ_EVT %x", this->connection_index_, this->address_str_, event);
-      esp_ble_gap_security_rsp(param->ble_security.ble_req.bd_addr, true);
+      this->check_err(esp_ble_gap_security_rsp(param->ble_security.ble_req.bd_addr, true), "esp_ble_gap_security_rsp");
       break;
     // This event is sent once authentication has completed
     case ESP_GAP_BLE_AUTH_CMPL_EVT:
@@ -643,18 +683,17 @@ float BLEClientBase::parse_char_value(uint8_t *value, uint16_t length) {
     case 0xD:  // int12.
     case 0xE:  // int16.
       if (length > 2) {
-        return (float) ((int16_t) (value[1] << 8) + (int16_t) value[2]);
+        return (float) encode_value<int16_t>(&value[1]);
       }
       [[fallthrough]];
     case 0xF:  // int24.
       if (length > 3) {
-        return (float) ((int32_t) (value[1] << 16) + (int32_t) (value[2] << 8) + (int32_t) (value[3]));
+        return (float) encode_uint24(value[1], value[2], value[3]);
       }
       [[fallthrough]];
     case 0x10:  // int32.
       if (length > 4) {
-        return (float) ((int32_t) (value[1] << 24) + (int32_t) (value[2] << 16) + (int32_t) (value[3] << 8) +
-                        (int32_t) (value[4]));
+        return (float) encode_value<int32_t>(&value[1]);
       }
   }
   ESP_LOGW(TAG, "[%d] [%s] Cannot parse characteristic value of type 0x%x length %d", this->connection_index_,
@@ -678,6 +717,19 @@ BLECharacteristic *BLEClientBase::get_characteristic(espbt::ESPBTUUID service, e
   if (svc == nullptr)
     return nullptr;
   return svc->get_characteristic(chr);
+}
+
+uint16_t BLEClientBase::find_char_handle(const espbt::ESPBTUUID &service, const espbt::ESPBTUUID &chr, bool notify) {
+  auto *characteristic = this->get_characteristic(service, chr);
+  if (characteristic == nullptr) {
+    // UUIDs left out: formatting them links ESPBTUUID::to_str into configs that never use it.
+    this->log_warning_("Characteristic not found");
+    return 0;
+  }
+  if (notify) {
+    this->check_err(this->register_for_notify(characteristic->handle), "esp_ble_gattc_register_for_notify");
+  }
+  return characteristic->handle;
 }
 
 BLECharacteristic *BLEClientBase::get_characteristic(uint16_t service, uint16_t chr) {

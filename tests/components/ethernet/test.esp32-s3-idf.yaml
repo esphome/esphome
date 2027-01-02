@@ -1,1 +1,17 @@
-<<: !include common-w5500.yaml
+# W5500 next to wifi with PSRAM: compiles the input path that moves received frames to PSRAM and the
+# lwIP hook that limits the TCP window of the chip's own connections
+packages:
+  ethernet: !include common-w5500.yaml
+
+psram:
+  mode: quad
+
+wifi:
+  ssid: MySSID
+  password: password1
+
+network:
+  enable_high_performance: true
+  priority:
+    - ethernet
+    - wifi

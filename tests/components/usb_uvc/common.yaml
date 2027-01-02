@@ -1,0 +1,50 @@
+usb_uvc:
+  name: USB Camera
+  vid: 0x046D
+  pid: 0x0990
+  resolution: auto
+  framerate: 30 fps
+  max_framerate: 10 fps
+  idle_framerate: 0 fps
+  frame_buffer_count: 3
+
+number:
+  - platform: usb_uvc
+    brightness:
+      name: USB Camera Brightness
+    contrast:
+      name: USB Camera Contrast
+    saturation:
+      name: USB Camera Saturation
+    hue:
+      name: USB Camera Hue
+    sharpness:
+      name: USB Camera Sharpness
+    gamma:
+      name: USB Camera Gamma
+    gain:
+      name: USB Camera Gain
+    backlight_compensation:
+      name: USB Camera Backlight Compensation
+    focus:
+      name: USB Camera Focus
+    zoom:
+      name: USB Camera Zoom
+    white_balance_temperature:
+      name: USB Camera White Balance Temperature
+    exposure_time:
+      name: USB Camera Exposure Time
+
+switch:
+  - platform: usb_uvc
+    auto_white_balance:
+      name: USB Camera Automatic White Balance
+    auto_exposure:
+      name: USB Camera Automatic Exposure
+    auto_focus:
+      name: USB Camera Automatic Focus
+
+select:
+  - platform: usb_uvc
+    power_line_frequency:
+      name: USB Camera Power Line Frequency

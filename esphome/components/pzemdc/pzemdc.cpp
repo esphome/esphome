@@ -5,7 +5,7 @@ namespace esphome::pzemdc {
 
 namespace helpers = modbus::helpers;
 
-static const char *const TAG = "pzemdc";
+ESPHOME_LOG_TAG(TAG, "pzemdc");
 
 static const uint8_t PZEM_CMD_RESET_ENERGY = 0x42;
 static const uint8_t PZEM_REGISTER_COUNT = 8;  // 8x 16-bit registers
@@ -65,10 +65,7 @@ void PZEMDC::dump_config() {
                 "PZEMDC:\n"
                 "  Address: 0x%02X",
                 this->address_);
-  LOG_SENSOR("", "Voltage", this->voltage_sensor_);
-  LOG_SENSOR("", "Current", this->current_sensor_);
-  LOG_SENSOR("", "Power", this->power_sensor_);
-  LOG_SENSOR("", "Energy", this->energy_sensor_);
+  LOG_SUB_SENSORS(this);
 }
 
 void PZEMDC::reset_energy() {

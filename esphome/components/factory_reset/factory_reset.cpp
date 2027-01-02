@@ -1,7 +1,6 @@
 #include "factory_reset.h"
 
 #include "esphome/core/application.h"
-#include "esphome/core/hal.h"
 #include "esphome/core/log.h"
 #include "esphome/core/progmem.h"
 
@@ -11,7 +10,7 @@
 
 namespace esphome::factory_reset {
 
-static const char *const TAG = "factory_reset";
+ESPHOME_LOG_TAG(TAG, "factory_reset");
 static const uint32_t POWER_CYCLES_KEY = 0xFA5C0DE;
 
 static bool was_power_cycled() {
@@ -41,8 +40,8 @@ void FactoryResetComponent::dump_config() {
 }
 
 void FactoryResetComponent::save_(uint8_t count) {
-  this->flash_.save(&count);
-  global_preferences->sync();
+  if (this->flash_.save(&count))
+    this->flash_.sync();
   this->defer([count, this] { this->increment_callback_.call(count, this->required_count_); });
 }
 
@@ -56,8 +55,6 @@ void FactoryResetComponent::setup() {
     if (count == this->required_count_) {
       ESP_LOGW(TAG, "Reset count reached, factory resetting");
       global_preferences->reset();
-      // delay to allow log to be sent
-      delay(100);         // NOLINT
       App.safe_reboot();  // should not return
     }
     this->save_(count);

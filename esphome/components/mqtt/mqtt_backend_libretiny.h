@@ -5,6 +5,8 @@
 #ifdef USE_LIBRETINY
 
 #include <AsyncMqttClient.h>
+#include <algorithm>
+#include <utility>
 
 namespace esphome::mqtt {
 
@@ -21,30 +23,22 @@ class MQTTBackendLibreTiny final : public MQTTBackend {
   }
   void set_server(network::IPAddress ip, uint16_t port) final { mqtt_client_.setServer(IPAddress(ip), port); }
   void set_server(const char *host, uint16_t port) final { mqtt_client_.setServer(host, port); }
-  void set_on_connect(std::function<on_connect_callback_t> &&callback) final {
-    this->mqtt_client_.onConnect(std::move(callback));
-  }
-  void set_on_disconnect(std::function<on_disconnect_callback_t> &&callback) final {
-    auto async_callback = [callback](AsyncMqttClientDisconnectReason reason) {
-      // int based enum so casting isn't a problem
+  template<typename F> void set_on_connect(F &&callback) { this->mqtt_client_.onConnect(std::forward<F>(callback)); }
+  template<typename F> void set_on_disconnect(F &&callback) {
+    // int based enum so casting isn't a problem
+    this->mqtt_client_.onDisconnect([callback = std::forward<F>(callback)](AsyncMqttClientDisconnectReason reason) {
       callback(static_cast<MQTTClientDisconnectReason>(reason));
-    };
-    this->mqtt_client_.onDisconnect(std::move(async_callback));
+    });
   }
-  void set_on_subscribe(std::function<on_subscribe_callback_t> &&callback) final {
-    this->mqtt_client_.onSubscribe(std::move(callback));
+  template<typename F> void set_on_subscribe(F &&callback) {
+    this->mqtt_client_.onSubscribe(std::forward<F>(callback));
   }
-  void set_on_unsubscribe(std::function<on_unsubscribe_callback_t> &&callback) final {
-    this->mqtt_client_.onUnsubscribe(std::move(callback));
-  }
-  void set_on_message(std::function<on_message_callback_t> &&callback) final {
-    auto async_callback = [callback](const char *topic, const char *payload,
-                                     AsyncMqttClientMessageProperties async_properties, size_t len, size_t index,
-                                     size_t total) { callback(topic, payload, len, index, total); };
-    mqtt_client_.onMessage(std::move(async_callback));
-  }
-  void set_on_publish(std::function<on_publish_user_callback_t> &&callback) final {
-    this->mqtt_client_.onPublish(std::move(callback));
+  template<typename F> void set_on_message(F &&callback) {
+    this->mqtt_client_.onMessage([callback = std::forward<F>(callback)](const char *topic, const char *payload,
+                                                                        AsyncMqttClientMessageProperties /*properties*/,
+                                                                        size_t len, size_t index, size_t total) {
+      callback(topic, payload, len, index, total);
+    });
   }
 
   bool connected() const final { return mqtt_client_.connected(); }
@@ -56,9 +50,37 @@ class MQTTBackendLibreTiny final : public MQTTBackend {
     return mqtt_client_.publish(topic, qos, retain, payload, length, false, 0) != 0;
   }
   using MQTTBackend::publish;
+  bool publish_tracked(const MQTTMessage &message) final {
+    // Registered on first use, which is at shutdown
+    if (!this->publish_callback_registered_) {
+      this->publish_callback_registered_ = true;
+      this->mqtt_client_.onPublish([this](uint16_t packet_id) {
+        this->acked_packet_id_ = packet_id;
+        if (packet_id == this->tracked_packet_id_)
+          this->tracked_acked_ = true;
+      });
+    }
+    this->tracked_acked_ = false;
+    uint16_t packet_id =
+        this->mqtt_client_.publish(message.topic.c_str(), std::max<uint8_t>(message.qos, 1), message.retain,
+                                   message.payload.c_str(), message.payload.length(), false, 0);
+    if (packet_id == 0)
+      return false;
+    this->tracked_packet_id_ = packet_id;
+    // The AsyncTCP callback can preempt this, so the confirmation may have arrived before the store above
+    if (this->acked_packet_id_ == packet_id)
+      this->tracked_acked_ = true;
+    return true;
+  }
+  bool publish_acknowledged() const final { return this->tracked_acked_; }
 
  protected:
   AsyncMqttClient mqtt_client_;
+  // Written from the AsyncTCP callback; packet ids are never 0
+  volatile uint16_t tracked_packet_id_{0};
+  volatile uint16_t acked_packet_id_{0};
+  volatile bool tracked_acked_{false};
+  bool publish_callback_registered_{false};
 };
 
 }  // namespace esphome::mqtt

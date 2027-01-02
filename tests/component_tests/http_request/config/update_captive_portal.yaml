@@ -1,0 +1,5 @@
+packages:
+  base: !include update_api_encrypted.yaml
+
+# Loads the ota.web_server platform, which is not the web server UI
+captive_portal:

@@ -1,6 +1,10 @@
 #pragma once
 
 #include "light_color_values.h"
+#include "light_caller_id.h"
+#include "esphome/core/defines.h"
+#include "esphome/core/helpers.h"
+#include "esphome/core/string_ref.h"
 
 namespace esphome {
 
@@ -11,6 +15,15 @@ namespace light {
 
 class LightState;
 class LightTraits;
+
+#ifdef USE_LIGHT_MOVE
+/// What a light.move changes
+enum class LightMoveKind : uint8_t {
+  LIGHT_MOVE_KIND_NONE,
+  LIGHT_MOVE_KIND_BRIGHTNESS,
+  LIGHT_MOVE_KIND_COLOR_TEMPERATURE,
+};
+#endif
 
 /** This class represents a requested change in a light state.
  *
@@ -133,8 +146,15 @@ class LightCall {
   LightCall &set_effect(const std::string &effect) { return this->set_effect(effect.data(), effect.size()); }
   /// Set the effect of the light by its name (const char * overload to resolve ambiguity).
   LightCall &set_effect(const char *effect) { return this->set_effect(effect, strlen(effect)); }
+  /// Set the effect of the light by its name (StringRef overload to resolve ambiguity, zero-copy).
+  LightCall &set_effect(StringRef effect) { return this->set_effect(effect.c_str(), effect.size()); }
   /// Set the effect of the light by its name and length (zero-copy from API).
+#ifdef USE_LIGHT_EFFECTS
   LightCall &set_effect(const char *effect, size_t len);
+#else
+  // No light in this build has effects, so there is no name to find
+  LightCall &set_effect(const char * /*effect*/, size_t /*len*/) { return *this; }
+#endif
   /// Set the effect of the light by its internal index number (only for internal use).
   LightCall &set_effect(uint32_t effect_number);
   LightCall &set_effect(optional<uint32_t> effect_number);
@@ -142,6 +162,13 @@ class LightCall {
   LightCall &set_publish(bool publish);
   /// Set whether this light call should trigger a save state to recover them at startup..
   LightCall &set_save(bool save);
+#ifdef USE_LIGHT_CALLER_ID
+  /// Set the caller ID carried with the resulting light values.
+  LightCall &set_caller_id(LightCallerId caller_id) {
+    this->caller_id_ = caller_id;
+    return *this;
+  }
+#endif
 
   // Getter methods to check if values are set
   bool has_state() const { return (flags_ & FLAG_HAS_STATE) != 0; }
@@ -182,11 +209,16 @@ class LightCall {
   void perform();
 
  protected:
+#ifdef USE_LIGHT_MOVE
+  friend class LightState;
+#endif
   /// Get the currently targeted, or active if none set, color mode.
   ColorMode get_active_color_mode_();
 
   /// Validate all properties and return the target light color values.
   LightColorValues validate_();
+  /// First part of validate_(): apply state, brightness, color and color mode, dropping what the light cannot show.
+  LightColorValues validate_values_();
 
   //// Compute the color mode that should be used for this call.
   ColorMode compute_color_mode_(const LightTraits &traits);
@@ -195,7 +227,7 @@ class LightCall {
   /// Some color modes also can be set using non-native parameters, transform those calls.
   void transform_parameters_(const LightTraits &traits);
 
-  // Bits 0-7 index unit_fields_[] in validate_(); don't reorder (asserts in light_call.cpp).
+  // Bits 0-7 index unit_fields_[] in validate_values_(); don't reorder (asserts in light_call.cpp).
   enum FieldFlags : uint16_t {
     FLAG_HAS_BRIGHTNESS = 1 << 0,
     FLAG_HAS_COLOR_BRIGHTNESS = 1 << 1,
@@ -215,21 +247,23 @@ class LightCall {
     FLAG_SAVE = 1 << 15,
   };
   static constexpr uint16_t CLAMP_FLAGS_MASK = 0x00FFu;  // bits 0-7
+  // Flags a plain turn-on may carry; any other flag means the caller asked for something specific
+  static constexpr uint16_t STATE_ONLY_FLAGS_MASK = FLAG_HAS_STATE | FLAG_PUBLISH | FLAG_SAVE;
+  static constexpr uint16_t VALUE_FLAGS_MASK = CLAMP_FLAGS_MASK | FLAG_HAS_COLOR_TEMPERATURE | FLAG_HAS_COLOR_MODE;
 
   inline bool has_transition_() { return (this->flags_ & FLAG_HAS_TRANSITION) != 0; }
   inline bool has_flash_() { return (this->flags_ & FLAG_HAS_FLASH) != 0; }
+#ifdef USE_LIGHT_EFFECTS
   inline bool has_effect_() { return (this->flags_ & FLAG_HAS_EFFECT) != 0; }
+#else
+  // No light in this build has effects, so everything that starts, keeps or stops one is left out
+  static constexpr bool has_effect_() { return false; }
+#endif
   inline bool get_publish_() { return (this->flags_ & FLAG_PUBLISH) != 0; }
   inline bool get_save_() { return (this->flags_ & FLAG_SAVE) != 0; }
 
   // Helper to set flag - defaults to true for common case
-  void set_flag_(FieldFlags flag, bool value = true) ESPHOME_ALWAYS_INLINE {
-    if (value) {
-      this->flags_ |= flag;
-    } else {
-      this->flags_ &= ~flag;
-    }
-  }
+  void set_flag_(FieldFlags flag, bool value = true) ESPHOME_ALWAYS_INLINE { assign_bits(this->flags_, flag, value); }
 
   // Helper to clear flag - reduces code size for common case
   void clear_flag_(FieldFlags flag) ESPHOME_ALWAYS_INLINE { this->flags_ &= ~flag; }
@@ -250,6 +284,13 @@ class LightCall {
   uint16_t flags_{FLAG_PUBLISH | FLAG_SAVE};  // Tracks which values are set
   ColorMode color_mode_;
   bool state_;
+#ifdef USE_LIGHT_MOVE
+  /// On the call, not LightState, so a nested call (a log callback) cannot take it
+  LightMoveKind move_{LightMoveKind::LIGHT_MOVE_KIND_NONE};
+#endif
+#ifdef USE_LIGHT_CALLER_ID
+  LightCallerId caller_id_{LightCallerId::LIGHT_CALLER_ID_NONE};
+#endif
 };
 
 }  // namespace light

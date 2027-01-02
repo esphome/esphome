@@ -7,6 +7,7 @@ from esphome.coroutine import CoroPriority
 from esphome.types import ConfigType
 
 CODEOWNERS = ["@esphome/core"]
+DOMAIN = "preferences"
 
 preferences_ns = cg.esphome_ns.namespace("preferences")
 IntervalSyncer = preferences_ns.class_("IntervalSyncer", cg.PollingComponent)
@@ -16,7 +17,7 @@ CONF_RTC_STORAGE = "rtc_storage"
 CONFIG_SCHEMA = cv.Schema(
     {
         cv.GenerateID(): cv.declare_id(IntervalSyncer),
-        cv.Optional(CONF_FLASH_WRITE_INTERVAL, default="60s"): cv.update_interval,
+        cv.Optional(CONF_FLASH_WRITE_INTERVAL, default="60s"): cv.poll_update_interval,
         # Compile the RTC-backed storage into the ESP32 preferences backend even
         # when no other option selects it, so components (including external
         # ones) requesting in_flash=false are honoured instead of falling back
