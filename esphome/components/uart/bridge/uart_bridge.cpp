@@ -11,6 +11,7 @@ namespace esphome::uart {
 ESPHOME_LOG_TAG(TAG, "uart.bridge");
 
 // The frame gap of a UART that hands over bytes in chunks; a line uses UARTComponent::frame_gap_us().
+// Keep in sync with CHUNKED_FRAME_GAP_MS in __init__.py.
 static constexpr uint32_t CHUNKED_FRAME_GAP_US = 50000;
 static constexpr uint32_t STALL_DROP_US = 1000000;
 // While a frame comes in and its gap ends within this, the loop runs at full speed. A destination that took nothing for

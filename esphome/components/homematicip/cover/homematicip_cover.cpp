@@ -4,7 +4,6 @@
 
 namespace esphome::homematicip {
 
-static constexpr uint8_t COMMAND_STOP = 3;
 static constexpr uint8_t COMMAND_SET_LEVELS = 0x86;
 static constexpr uint8_t PARAMETER_LEVEL = 8;
 static constexpr uint8_t LEVEL_OPEN = 200;      // In steps of 0.5 %

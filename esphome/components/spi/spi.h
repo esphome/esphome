@@ -115,6 +115,8 @@ class NullPin : public GPIOPin {
 
   friend class SPIDelegate;
 
+  friend class SPIDelegateThreeWire;
+
   friend class Utility;
 
  public:
@@ -317,6 +319,8 @@ class SPIDelegateBitBash : public SPIDelegate {
     this->clock_phase_ = Utility::get_phase(this->mode_);
   }
 
+  void begin_transaction() override;
+
   uint8_t transfer(uint8_t data) override;
 
   void write(uint16_t data, size_t num_bits) override;
@@ -336,6 +340,16 @@ class SPIDelegateBitBash : public SPIDelegate {
     while (this->last_transition_ - arch_get_cpu_cycle_count() < this->wait_cycle_)
       continue;
     this->last_transition_ += this->wait_cycle_;
+  }
+  /// With sampling on the leading edge: sends a bit and clocks it in, up to the trailing edge, which the caller
+  /// makes. Returns the bit read before the leading edge.
+  bool HOT leading_bit_(bool bit) {
+    this->sdo_pin_->digital_write(bit);
+    this->cycle_clock_();
+    const bool read = this->sdi_pin_->digital_read();
+    this->clk_pin_->digital_write(!this->clock_polarity_);
+    this->cycle_clock_();
+    return read;
   }
   uint16_t transfer_(uint16_t data, size_t num_bits);
 };
@@ -429,6 +443,11 @@ class SPIClient {
   bool spi_is_ready() { return this->delegate_->is_ready(); }
   void set_release_device(bool release) { this->release_device_ = release; }
   void set_write_only(bool write_only) { this->write_only_ = write_only; }
+#ifdef USE_SPI_THREE_WIRE
+  /// The device answers on the MOSI line, so it cannot send and receive at once: transfer_array() logs an error, and
+  /// transfer_byte() only receives.
+  void set_three_wire(bool three_wire) { this->three_wire_ = three_wire; }
+#endif
 #ifdef USE_SPI_PSRAM_DMA
   void set_psram_dma(bool enable) { this->psram_dma_ = enable; }
 #endif
@@ -444,6 +463,9 @@ class SPIClient {
   GPIOPin *cs_{nullptr};
   bool release_device_{false};
   bool write_only_{false};
+#ifdef USE_SPI_THREE_WIRE
+  bool three_wire_{false};
+#endif
 #ifdef USE_SPI_PSRAM_DMA
   bool psram_dma_{false};
 #endif
@@ -549,6 +571,13 @@ class SPIDevice : public SPIClient {
   /// Register access in one chip-select window. The header (an address byte, or a command and address such as
   /// `{INSTRUCTION_READ, reg}`) is sent as given, so the caller adds the chip's read or write flag (`reg | 0x80`).
   template<size_t N> uint8_t read_register(const uint8_t (&header)[N]) {
+#ifdef USE_SPI_THREE_WIRE
+    if (this->three_wire_) {
+      uint8_t value = 0;
+      this->read_registers(header, &value, 1);
+      return value;
+    }
+#endif
     // Not `buf[N + 1]{}`: GCC copies the zeros from .rodata, which is RAM on ESP8266
     uint8_t buf[N + 1];
     std::copy_n(header, N, buf);
