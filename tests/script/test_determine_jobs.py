@@ -1564,6 +1564,10 @@ def test_count_changed_cpp_files_with_branch() -> None:
         (["script/cpp_unit_test.py"], (True, [])),
         (["tests/components/main.cpp"], (True, [])),
         (["tests/testing_helpers.py", "README.md"], (True, [])),
+        # A header directly in tests/components goes into every test build
+        (["tests/components/listener_block_testing.h"], (True, [])),
+        # A component's own header is still only that component
+        (["tests/components/time/common.h"], (False, ["time"])),
         # Component C++ change: component plus dependents with C++ tests
         (["esphome/components/time/posix_tz.cpp"], (False, ["sntp", "time"])),
         # Component Python change shapes the host build (defines, source
