@@ -1,0 +1,6 @@
+packages:
+  i2s_audio: !include ../../test_build_components/common/i2s_audio/esp32-s3-idf.yaml
+  aec_speexdsp: !include common.yaml
+
+psram:
+  mode: quad
