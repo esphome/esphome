@@ -151,7 +151,8 @@ void HomematicIPMonitor::receive_pairing_(const Frame &frame) {
   if (frame.content() != Content::CONTENT_NETWORK_MANAGEMENT || payload.size() < 2 ||
       payload[0] != homematicip::PAIRING_ACCEPT)
     return;
-  if (this->request_.empty()) {
+  const auto last_request = PairingRequest::parse(this->request_);
+  if (!last_request.has_value()) {
     if (frame.destination() != this->other_device_) {  // The log already tells of that one
       ESP_LOGW(TAG, "A reply, but no request heard. If the device is paired now, reset it and pair it again");
     }
@@ -164,8 +165,7 @@ void HomematicIPMonitor::receive_pairing_(const Frame &frame) {
     this->forget_();
     return;
   }
-  const auto membership =
-      homematicip::read_pairing_accept(this->label_, *PairingRequest::parse(this->request_), payload);
+  const auto membership = homematicip::read_pairing_accept(this->label_, *last_request, payload);
   if (!membership.has_value()) {  // It may be for another request of the device, so the right one may still follow
     this->expect_reply_();
     return;
