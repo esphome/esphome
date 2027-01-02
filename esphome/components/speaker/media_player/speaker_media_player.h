@@ -134,7 +134,7 @@ class SpeakerMediaPlayer final : public Component,
   /// media pipelines are defined.
   inline bool single_pipeline_() { return (this->media_speaker_ == nullptr); }
 
-  /// Stops the media pipeline and polls until stopped to unpause it, avoiding an audible glitch.
+  /// Stops the media pipeline and unpauses it in loop() once stopped, avoiding an audible glitch.
   void stop_and_unpause_media_();
 
   // Processes commands from media_control_command_queue_.
@@ -170,11 +170,12 @@ class SpeakerMediaPlayer final : public Component,
 
   bool is_paused_{false};
   bool is_muted_{false};
+  // Set by a stop while paused until the pipeline has stopped and the pause is cleared
+  bool unpause_media_pending_{false};
+  bool unpause_announcement_pending_{false};
 #ifdef USE_SPEAKER_MEDIA_PLAYER_ON_OFF
   bool is_turn_off_{false};
 #endif
-  uint8_t unpause_media_remaining_{0};
-  uint8_t unpause_announcement_remaining_{0};
 
   // The amount to change the volume on volume up/down commands
   float volume_increment_;
