@@ -93,6 +93,8 @@ CALLBACKS = (automation.CallbackAutomation(CONF_ON_PRESS, PRESS_LISTENERS),)
 # The method must be public, and checks is_ready() as it may run before the listening component's setup()
 PRESS_LISTENERS.register(button, method=(var, MyComponent, "on_press"), follower=True)
 ```
+Other components call the entity's wrapper instead, such as `button.register_press_listener()`. A new entity type
+needs the wrapper but no `add_on_*_callback()`.
 
 **C++: no trigger class needed.** The registration method must be a template, so a lambda or forwarder
 struct is stored without the heap:

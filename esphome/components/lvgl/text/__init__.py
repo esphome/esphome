@@ -45,4 +45,5 @@ async def to_code(config):
                 UPDATE_EVENT,
             )
         )
-        lv_add(textvar.publish_state(widget.get_value()))
+    # After the listener blocks are installed, so the entities its on_value reaches run their automations
+    cg.add_after_listener_install(textvar.publish_state(widget.get_value()))
