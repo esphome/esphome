@@ -160,7 +160,7 @@ DsiDriverChip(
 # Using parameters from esp_lcd_jd9365.h and the working full init sequence
 # ----------------------------------------------------------------------------------------------------------------------
 # * Resolution: 800x1280
-# * PCLK Frequency: 60 MHz
+# * PCLK Frequency: 70 MHz, which refreshes at 60.6 Hz with these timings (880 x 1312 per frame); 60 MHz gave 52 Hz
 # * DSI Lane Bit Rate: 1 Gbps (using 2-Lane DSI configuration)
 # * Horizontal Timing (hsync_pulse_width=20, hsync_back_porch=20, hsync_front_porch=40)
 # * Vertical Timing (vsync_pulse_width=4, vsync_back_porch=8, vsync_front_porch=20)
@@ -175,7 +175,7 @@ DsiDriverChip(
     vsync_back_porch=8,
     vsync_pulse_width=4,
     vsync_front_porch=20,
-    pclk_frequency="60MHz",
+    pclk_frequency="70MHz",
     lane_bit_rate="1Gbps",
     color_order="RGB",
     reset_pin=27,

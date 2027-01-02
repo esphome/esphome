@@ -1,0 +1,24 @@
+esphome:
+  name: p4-test
+
+esp32:
+  board: esp32-p4-evboard
+  framework:
+    type: esp-idf
+
+psram:
+  speed: 200MHz
+
+esp_ldo:
+  - channel: 3
+    voltage: 2.5V
+
+display:
+  - platform: mipi_dsi
+    id: default_clock
+    model: JC8012P4A1
+  - platform: mipi_dsi
+    id: own_clock
+    model: JC8012P4A1
+    reset_pin: GPIO28
+    pclk_frequency: 60MHz
