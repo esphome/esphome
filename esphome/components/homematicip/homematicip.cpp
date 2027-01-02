@@ -744,6 +744,10 @@ void HomematicIP::handle_message_(Device &device, const Frame &frame, float rssi
     }
     if (this->exchange_.device == &device)  // It did not fail, but was interrupted
       this->release_exchange_(!is_answer_task(this->exchange_.task));
+    if (device.is_custom_() && device.is_requested_(Task::TASK_SETTING)) {
+      ESP_LOGW(TAG, "The setting was not written, as the device was paired again");
+      device.drop_settings_();
+    }
     device.failures_ = 0;  // What was requested meanwhile can be sent now
     device.verified_ = false;
   }

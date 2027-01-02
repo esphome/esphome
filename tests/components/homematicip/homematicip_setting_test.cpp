@@ -523,6 +523,25 @@ TEST_F(CustomSettingTest, AnotherRequestThatFailsDoesNotDisturbIt) {
   }
 }
 
+TEST_F(CustomSettingTest, IsDroppedWhenTheDeviceIsPaired) {
+  this->pair_();
+  // In each step of the setting
+  for (uint32_t delay = 0; delay < 400; delay += 20) {
+    SCOPED_TRACE(delay);
+    this->memory_.forget();
+    this->hub_->pair(1, QR_CODE);
+    this->memory_.next_request = this->radio_.now + 200;
+    this->run_(delay);
+    this->device_->write_setting(3, 1, 0x91, 2, 1);
+    this->run_until_([this] { return this->memory_.paired; });
+    this->run_(20000);
+    const int stored = this->memory_.stored;
+    this->device_->write_setting(3, 1, 0x91, 3, 1);
+    this->run_(3000);
+    EXPECT_EQ(this->memory_.stored, stored + 1);
+  }
+}
+
 TEST_F(CustomSettingTest, WritesNothingLater) {
   this->pair_();
   this->radio_.loss = 1;
