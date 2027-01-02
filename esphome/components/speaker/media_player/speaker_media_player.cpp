@@ -261,6 +261,7 @@ void SpeakerMediaPlayer::watch_media_commands_() {
 
           break;
         case media_player::MEDIA_PLAYER_COMMAND_TOGGLE:
+          this->unpause_media_pending_ = false;
           if (this->media_pipeline_ != nullptr) {
             if (this->is_paused_) {
               this->media_pipeline_->set_pause_state(false);
