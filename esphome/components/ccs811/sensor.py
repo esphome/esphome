@@ -44,7 +44,7 @@ CONFIG_SCHEMA = (
         {
             # The sensor makes a new eCO2/TVOC reading at most once a second
             cv.Optional(CONF_UPDATE_INTERVAL, default="60s"): cv.time_period_range(
-                cv.update_interval, min="1s"
+                cv.poll_update_interval, min="1s"
             ),
         }
     )
