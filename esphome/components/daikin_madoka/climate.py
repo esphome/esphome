@@ -7,6 +7,8 @@ from esphome.types import ConfigType
 CODEOWNERS = ["@Petapton"]
 DEPENDENCIES = ["ble_client"]
 
+CONF_DIAGNOSTICS = "diagnostics"
+
 daikin_madoka_ns = cg.esphome_ns.namespace("daikin_madoka")
 DaikinMadoka = daikin_madoka_ns.class_(
     "DaikinMadoka", climate.Climate, ble_client.BLEClientNode, cg.PollingComponent
@@ -15,6 +17,7 @@ DaikinMadoka = daikin_madoka_ns.class_(
 CONFIG_SCHEMA = (
     climate.climate_schema(DaikinMadoka)
     .extend(ble_client.BLE_CLIENT_SCHEMA)
+    .extend({cv.Optional(CONF_DIAGNOSTICS, default=False): cv.boolean})
     .extend(cv.polling_component_schema("10s"))
 )
 
@@ -40,3 +43,6 @@ FINAL_VALIDATE_SCHEMA = _final_validate
 async def to_code(config: ConfigType) -> None:
     var = await ble_client.new_ble_node_component(config)
     await climate.register_climate(var, config, preferences=False)
+    if config[CONF_DIAGNOSTICS]:
+        cg.add_define("USE_DAIKIN_MADOKA_DIAGNOSTICS")
+        cg.add(var.enable_diagnostics())

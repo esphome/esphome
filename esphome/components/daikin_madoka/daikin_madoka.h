@@ -3,6 +3,7 @@
 #ifdef USE_ESP32
 
 #include <array>
+#include <string>
 #include <span>
 
 #include <esp_gattc_api.h>
@@ -18,6 +19,14 @@
 namespace esphome::daikin_madoka {
 
 namespace espbt = esphome::esp32_ble_tracker;
+
+static constexpr uint16_t CMD_GET_SETTING_STATUS = 0x0020;
+static constexpr uint16_t CMD_GET_OPERATION_MODE = 0x0030;
+static constexpr uint16_t CMD_GET_SETPOINT = 0x0040;
+static constexpr uint16_t CMD_GET_FAN_SPEED = 0x0050;
+static constexpr uint16_t CMD_GET_SENSOR_INFORMATION = 0x0110;
+static constexpr std::array<uint16_t, 5> POLL_CMDS{CMD_GET_SETTING_STATUS, CMD_GET_OPERATION_MODE, CMD_GET_SETPOINT,
+                                                   CMD_GET_FAN_SPEED, CMD_GET_SENSOR_INFORMATION};
 
 // Deepest backlog is one poll (5) plus each SET command once (4): a command queued again replaces
 // its queued entry, and the readback poll is only queued once the queue has drained
@@ -37,6 +46,11 @@ struct Query {
 
 class DaikinMadoka final : public climate::Climate, public esphome::ble_client::BLEClientNode, public PollingComponent {
  public:
+#ifdef USE_DAIKIN_MADOKA_DIAGNOSTICS
+  void enable_diagnostics() { this->diagnostics_enabled_ = true; }
+  bool begin_diagnostics(const std::string &section);
+  std::string end_diagnostics();
+#endif
   void update() override;
   void gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t gattc_if,
                            esp_ble_gattc_cb_param_t *param) override;
@@ -74,6 +88,33 @@ class DaikinMadoka final : public climate::Climate, public esphome::ble_client::
   void enqueue_query_(uint16_t cmd, std::span<const uint8_t> args);
   void send_next_query_();
   bool write_query_(const Query &query);
+  bool write_frame_(uint16_t id, std::span<const uint8_t> args);
+#ifdef USE_DAIKIN_MADOKA_DIAGNOSTICS
+  void collect_diagnostics_(std::span<const uint8_t> msg);
+  void interrupt_diagnostics_();
+  bool diagnostics_enabled_{false};
+  bool reading_diagnostics_{false};
+  bool diagnostics_interrupted_{false};
+  uint16_t diagnostic_cmd_{0};
+  uint8_t diagnostic_energy_tag_{0};
+  struct DiagnosticBuffer {
+    std::array<char, 512> bytes;
+    size_t size{0};
+    bool overflow{false};
+    void operator+=(char ch) {
+      if (this->size < this->bytes.size()) {
+        this->bytes[this->size++] = ch;
+      } else {
+        this->overflow = true;
+      }
+    }
+    void operator+=(const char *s) {
+      while (*s)
+        *this += *s++;
+    }
+  };
+  DiagnosticBuffer diagnostic_result_;
+#endif
   void process_incoming_chunk_(std::span<const uint8_t> chunk);
   void parse_cb_(std::span<const uint8_t> msg);
   void update_mode_from_status_();
